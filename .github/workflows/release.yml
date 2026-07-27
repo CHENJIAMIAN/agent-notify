@@ -30,11 +30,14 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           ext=""
+          ldflags="-s -w -X github.com/hellolib/agent-notify/internal/cli.Version=${VERSION}"
           if [ "$GOOS" = "windows" ]; then
             ext=".exe"
+            # Codex hook 在后台执行，GUI 子系统避免短暂弹出控制台窗口。
+            ldflags="${ldflags} -H=windowsgui"
           fi
           binary_name="agent-notify-${VERSION}-${GOOS}-${GOARCH}${ext}"
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/hellolib/agent-notify/internal/cli.Version=${VERSION}" -o "${binary_name}" ./cmd/agent-notify
+          CGO_ENABLED=0 go build -trimpath -ldflags="${ldflags}" -o "${binary_name}" ./cmd/agent-notify
 
       - name: Install UPX
         run: |

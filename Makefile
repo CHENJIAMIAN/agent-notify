@@ -19,7 +19,18 @@ GOVET=$(GOCMD) vet
 # Version info
 VERSION?=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 BUILD_TIME=$(shell date -u '+%Y-%m-%d_%H:%M:%S')
-LDFLAGS=-ldflags "-X github.com/hellolib/agent-notify/internal/cli.Version=$(VERSION)"
+VERSION_LDFLAG=-X github.com/hellolib/agent-notify/internal/cli.Version=$(VERSION)
+LDFLAGS=-ldflags "$(VERSION_LDFLAG)"
+WINDOWS_LDFLAGS=-ldflags "$(VERSION_LDFLAG) -H=windowsgui"
+HOST_GOOS?=$(shell $(GOCMD) env GOOS)
+
+# Windows hook 由 Codex 在后台启动。GUI 子系统可避免为该短生命周期进程弹出控制台，
+# 同时从 PowerShell/终端启动时仍会继承标准输入输出。
+ifeq ($(HOST_GOOS),windows)
+HOST_LDFLAGS=$(WINDOWS_LDFLAGS)
+else
+HOST_LDFLAGS=$(LDFLAGS)
+endif
 
 all: clean test build
 
@@ -27,7 +38,7 @@ all: clean test build
 build:
 	@echo "Building $(BINARY_NAME)..."
 	@mkdir -p $(BUILD_DIR)
-	$(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
+	$(GOBUILD) $(HOST_LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
 
 ## build-all: Build for all platforms
 build-all:
@@ -37,8 +48,8 @@ build-all:
 	GOOS=darwin GOARCH=arm64 $(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-darwin-arm64 ./cmd/$(BINARY_NAME)
 	GOOS=linux GOARCH=amd64 $(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-linux-amd64 ./cmd/$(BINARY_NAME)
 	GOOS=linux GOARCH=arm64 $(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-linux-arm64 ./cmd/$(BINARY_NAME)
-	GOOS=windows GOARCH=amd64 $(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/$(BINARY_NAME)
-	GOOS=windows GOARCH=arm64 $(GOBUILD) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-windows-arm64.exe ./cmd/$(BINARY_NAME)
+	GOOS=windows GOARCH=amd64 $(GOBUILD) $(WINDOWS_LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-windows-amd64.exe ./cmd/$(BINARY_NAME)
+	GOOS=windows GOARCH=arm64 $(GOBUILD) $(WINDOWS_LDFLAGS) -o $(BUILD_DIR)/$(BINARY_NAME)-windows-arm64.exe ./cmd/$(BINARY_NAME)
 
 ## test: Run tests
 test:
