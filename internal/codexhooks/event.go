@@ -13,6 +13,7 @@ import (
 type payload struct {
 	HookEventName        string         `json:"hook_event_name"`
 	SessionID            string         `json:"session_id"`
+	TranscriptPath       string         `json:"transcript_path"`
 	CWD                  string         `json:"cwd"`
 	Model                string         `json:"model"`
 	PermissionMode       string         `json:"permission_mode"`
@@ -21,6 +22,7 @@ type payload struct {
 	ToolInput            map[string]any `json:"tool_input"`
 	StopHookActive       bool           `json:"stop_hook_active"`
 	LastAssistantMessage string         `json:"last_assistant_message"`
+	Message              string         `json:"message"`
 }
 
 func ParseMessage(data []byte) (notify.Message, error) {
@@ -30,27 +32,92 @@ func ParseMessage(data []byte) (notify.Message, error) {
 	}
 
 	switch p.HookEventName {
+	case "SessionStart":
+		return notify.Message{
+			Agent:          "codex",
+			Event:          "session_start",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "session_start"),
+			Body:           notify.DefaultBody("session_start"),
+		}, nil
+	case "UserPromptSubmit":
+		body := strings.TrimSpace(p.Message)
+		if body == "" {
+			body = "用户提交了新的提示词"
+		}
+		return notify.Message{
+			Agent:          "codex",
+			Event:          "input_required",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "input_required"),
+			Body:           body,
+		}, nil
+	case "PreToolUse", "PostToolUse":
+		body := fmt.Sprintf("工具: %s", fallbackToolName(p.ToolName))
+		if toolInput := formatToolInput(p.ToolInput); toolInput != "" {
+			body += "\n参数:\n" + toolInput
+		}
+		if p.HookEventName == "PostToolUse" {
+			body += "\n工具调用已完成"
+		} else {
+			body += "\n准备调用工具"
+		}
+		return notify.Message{
+			Agent:          "codex",
+			Event:          "tool_use",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "tool_use"),
+			Body:           body,
+		}, nil
 	case "PermissionRequest":
 		return notify.Message{
-			Agent:     "codex",
-			Event:     "permission_required",
-			SessionID: p.SessionID,
-			Workspace: p.CWD,
-			Title:     notify.FormatTitle("codex", "permission_required"),
-			Body:      fmt.Sprintf("工具: %s\n操作需要您的授权许可", fallbackToolName(p.ToolName)),
+			Agent:          "codex",
+			Event:          "permission_required",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "permission_required"),
+			Body:           fmt.Sprintf("工具: %s\n操作需要您的授权许可", fallbackToolName(p.ToolName)),
+		}, nil
+	case "PostToolUseFailure":
+		body := strings.TrimSpace(p.Message)
+		if body == "" {
+			body = fmt.Sprintf("工具: %s\n工具调用失败", fallbackToolName(p.ToolName))
+		}
+		return notify.Message{
+			Agent:          "codex",
+			Event:          "run_failed",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "run_failed"),
+			Body:           body,
 		}, nil
 	case "Stop":
 		body := notify.DefaultBody("run_completed")
-		if hint := truncateMessage(strings.TrimSpace(p.LastAssistantMessage), 200); hint != "" {
+		if hint := strings.TrimSpace(p.LastAssistantMessage); hint != "" {
 			body = hint
 		}
 		return notify.Message{
-			Agent:     "codex",
-			Event:     "run_completed",
-			SessionID: p.SessionID,
-			Workspace: p.CWD,
-			Title:     notify.FormatTitle("codex", "run_completed"),
-			Body:      body,
+			Agent:          "codex",
+			Event:          "run_completed",
+			SessionID:      p.SessionID,
+			TurnID:         p.TurnID,
+			Workspace:      p.CWD,
+			TranscriptPath: p.TranscriptPath,
+			Title:          notify.FormatTitle("codex", "run_completed"),
+			Body:           body,
 		}, nil
 	default:
 		return notify.Message{}, fmt.Errorf("unsupported hook event: %s", p.HookEventName)
@@ -64,12 +131,13 @@ func fallbackToolName(name string) string {
 	return name
 }
 
-func truncateMessage(msg string, limit int) string {
-	if msg == "" {
+func formatToolInput(input map[string]any) string {
+	if len(input) == 0 {
 		return ""
 	}
-	if len(msg) <= limit {
-		return msg
+	data, err := json.MarshalIndent(input, "", "  ")
+	if err != nil {
+		return ""
 	}
-	return msg[:limit-3] + "..."
+	return string(data)
 }

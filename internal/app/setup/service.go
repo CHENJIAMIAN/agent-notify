@@ -109,11 +109,8 @@ func claudeEventOptionsFn() []PromptOption {
 	}
 }
 
-// codexEventOptionsFn returns event options for Codex.
-// Only PermissionRequest → permission_required and Stop → run_completed are reliably supported.
 func codexEventOptionsFn() []PromptOption {
 	return []PromptOption{
-		{Label: i18n.T("event.permission_required"), Value: "permission_required"},
 		{Label: i18n.T("event.run_completed"), Value: "run_completed"},
 	}
 }

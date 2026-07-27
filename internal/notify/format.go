@@ -40,6 +40,10 @@ func eventDisplayName(event string) string {
 		return "运行完成"
 	case "run_failed":
 		return "运行失败"
+	case "tool_use":
+		return "工具调用"
+	case "usage_heartbeat":
+		return "使用率消息"
 	default:
 		return event
 	}

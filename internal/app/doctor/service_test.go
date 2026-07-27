@@ -107,6 +107,7 @@ func TestService_Run(t *testing.T) {
 func TestService_Run_ConfigPresenceAffectsIntegrationStatus(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 
 	svc := NewService(
 		WithClaudeIntegration(&mockIntegration{

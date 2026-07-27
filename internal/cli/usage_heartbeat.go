@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/hellolib/agent-notify/internal/config"
+	"github.com/hellolib/agent-notify/internal/heartbeat"
+	"github.com/hellolib/agent-notify/internal/notify"
+	"github.com/hellolib/agent-notify/internal/state"
+	"github.com/spf13/cobra"
+)
+
+func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
+	var dryRun bool
+	var interval time.Duration
+
+	cmd := &cobra.Command{
+		Use:   "usage-heartbeat",
+		Short: "Send a Codex Feishu usage heartbeat after a quiet period",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfgPath, err := config.DefaultPath()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			if !cfg.Agent.Codex.Enabled {
+				_, err := fmt.Fprintln(streams.Stdout, "已跳过：Codex 通知未启用。")
+				return err
+			}
+			if !cfg.Notify.Codex.Channels.Feishu.Enabled {
+				_, err := fmt.Fprintln(streams.Stdout, "已跳过：Codex 飞书通知未启用。")
+				return err
+			}
+
+			statePath, err := config.StatePath()
+			if err != nil {
+				return err
+			}
+			logPath, err := config.LogPath()
+			if err != nil {
+				return err
+			}
+
+			service := heartbeat.NewService(
+				state.NewStore(statePath),
+				notify.NewDefaultFeishuSender(),
+				interval,
+			)
+			sendCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Behavior.SendTimeoutSeconds)*time.Second)
+			defer cancel()
+			result, err := service.Run(sendCtx, dryRun)
+			if err != nil {
+				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat error: %v", err))
+				return err
+			}
+			if result.Status == heartbeat.StatusSent {
+				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat sent previous=%s", result.LastSentAt.Format(time.RFC3339)))
+			}
+
+			_, err = fmt.Fprintln(streams.Stdout, formatUsageHeartbeatResult(result))
+			return err
+		},
+	}
+
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Only report whether a usage heartbeat is due")
+	cmd.Flags().DurationVar(&interval, "interval", heartbeat.DefaultInterval, "Minimum quiet interval before sending")
+	return cmd
+}
+
+func formatUsageHeartbeatResult(result heartbeat.Result) string {
+	switch result.Status {
+	case heartbeat.StatusNoHistory:
+		return "已跳过：尚无 Codex 飞书通知历史。"
+	case heartbeat.StatusRecent:
+		return fmt.Sprintf("已跳过：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+	case heartbeat.StatusWouldSend:
+		return fmt.Sprintf("将发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+	case heartbeat.StatusSent:
+		return fmt.Sprintf("已发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+	default:
+		return "已跳过：无法确定 Codex 飞书通知状态。"
+	}
+}

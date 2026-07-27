@@ -10,6 +10,8 @@ import (
 	"github.com/hellolib/agent-notify/internal/state"
 )
 
+var enqueueAndTrigger = agenthooks.EnqueueAndTriggerAsync
+
 func Handle(ctx context.Context, cfg config.Config, statePath, logPath string, stdin io.Reader) error {
 	data, err := io.ReadAll(stdin)
 	if err != nil {
@@ -21,5 +23,13 @@ func Handle(ctx context.Context, cfg config.Config, statePath, logPath string, s
 		return state.AppendLog(logPath, fmt.Sprintf("skip event: %v", err))
 	}
 
-	return agenthooks.Dispatch(ctx, cfg, statePath, logPath, msg)
+	if msg.Event == "run_completed" {
+		body, err := BuildRunCompletedBody(msg)
+		if err != nil {
+			return state.AppendLog(logPath, fmt.Sprintf("build run_completed body error session=%s turn=%s err=%v", msg.SessionID, msg.TurnID, err))
+		}
+		msg.Body = body
+	}
+
+	return enqueueAndTrigger(ctx, cfg, statePath, logPath, msg)
 }

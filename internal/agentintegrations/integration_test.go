@@ -192,12 +192,12 @@ func TestCodexIntegration_Install(t *testing.T) {
 
 		content := string(data)
 		// user content preserved, our hooks added
-		if !containsAll(content, `"someUserKey"`, `"SessionStart"`, `"PermissionRequest"`, `"Stop"`, `handle-codex-hook`) {
+		if !containsAll(content, `"someUserKey"`, `"SessionStart"`, `"Stop"`, `handle-codex-hook`) {
 			t.Errorf("hooks.json missing expected keys, got:\n%s", content)
 		}
 	})
 
-	t.Run("subscribes only to PermissionRequest and Stop", func(t *testing.T) {
+	t.Run("subscribes only to Codex Stop hook", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		settingsPath := filepath.Join(tmpDir, "hooks.json")
 
@@ -208,11 +208,10 @@ func TestCodexIntegration_Install(t *testing.T) {
 		data, _ := os.ReadFile(settingsPath)
 		content := string(data)
 
-		if !containsAll(content, `"PermissionRequest"`, `"Stop"`) {
-			t.Errorf("hooks.json should register PermissionRequest and Stop, got:\n%s", content)
+		if !containsAll(content, `"Stop"`) {
+			t.Errorf("hooks.json should register Stop for Codex, got:\n%s", content)
 		}
-		// must NOT register events Codex doesn't support
-		for _, unsupported := range []string{`"Notification"`, `"PostToolUseFailure"`} {
+		for _, unsupported := range []string{`"SessionStart"`, `"UserPromptSubmit"`, `"PermissionRequest"`, `"PostToolUse"`, `"PostToolUseFailure"`, `"Notification"`} {
 			if containsAll(content, unsupported) {
 				t.Errorf("hooks.json should not register %s for Codex, got:\n%s", unsupported, content)
 			}

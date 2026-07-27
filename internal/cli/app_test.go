@@ -8,8 +8,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hellolib/agent-notify/internal/app/tester"
 	"github.com/hellolib/agent-notify/internal/config"
+	"github.com/hellolib/agent-notify/internal/notify"
+	"github.com/hellolib/agent-notify/internal/state"
 )
 
 type fakePrompter struct {
@@ -72,6 +76,28 @@ func useFakePrompter(t *testing.T, prompter *fakePrompter) {
 	t.Cleanup(func() {
 		newPrompter = oldFactory
 	})
+}
+
+type fakeFeishuPreparer struct{}
+
+func (fakeFeishuPreparer) EnsureReady(context.Context) error {
+	return nil
+}
+
+type fakeNotificationSender struct{}
+
+func (fakeNotificationSender) Name() string {
+	return "fake"
+}
+
+func (fakeNotificationSender) Send(context.Context, notify.Message) error {
+	return nil
+}
+
+func setTestHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 }
 
 func TestRunRootHelp(t *testing.T) {
@@ -226,18 +252,23 @@ func TestRunInitWritesConfig(t *testing.T) {
 	}
 }
 
-func TestRunTestFeishuWithoutConfig(t *testing.T) {
+func TestRunTestFeishuIgnoresEnabledFlag(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 
 	var stdout bytes.Buffer
-	err := Run(context.Background(), []string{"test", "feishu"}, strings.NewReader(""), &stdout, &bytes.Buffer{})
-	if err == nil {
-		t.Fatal("Run() error = nil, want disabled feishu error")
+	svc := tester.NewService(
+		tester.WithFeishuPreparer(fakeFeishuPreparer{}),
+		tester.WithFeishuSender(fakeNotificationSender{}),
+	)
+	result, err := svc.TestFeishu(context.Background())
+	if err != nil {
+		t.Fatalf("TestFeishu() error = %v", err)
 	}
-	if !strings.Contains(err.Error(), "feishu is disabled") {
-		t.Fatalf("err = %v, want feishu disabled error", err)
+	if !strings.Contains(result.Message, "飞书测试通知已发送") {
+		t.Fatalf("message = %q, want sent confirmation", result.Message)
 	}
+	_ = stdout
 }
 
 func TestRunPrintHooks(t *testing.T) {
@@ -270,7 +301,7 @@ func TestRunDoctorWithoutConfig(t *testing.T) {
 
 func TestRunDoctorDetectsCodexHookConfig(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +416,7 @@ func TestRunInitPartialEventsSelection(t *testing.T) {
 
 func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -395,12 +426,12 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		prepareFeishuCLI = oldPrepare
 	}()
 
-	// Codex init: agent → channels → events (只有 2 个事件可选)
+	// Codex init: agent → channels → events
 	useFakePrompter(t, &fakePrompter{
 		selects: []string{"codex"},
 		multi: [][]string{
 			{"feishu", "system"},
-			{"permission_required", "run_completed"},
+			{"run_completed"},
 		},
 		inputs: []string{"/tmp/agent-notify"},
 	})
@@ -416,16 +447,21 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 	got := string(data)
-	for _, want := range []string{`"PermissionRequest"`, `"Stop"`, "handle-codex-hook"} {
+	for _, want := range []string{`"Stop"`, "handle-codex-hook"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("hooks.json = %q, want substring %q", got, want)
+		}
+	}
+	for _, unwanted := range []string{`"SessionStart"`, `"UserPromptSubmit"`, `"PermissionRequest"`, `"PostToolUse"`, `"PostToolUseFailure"`} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("hooks.json = %q, should not contain %q", got, unwanted)
 		}
 	}
 	if !strings.Contains(stdout.String(), hooksPath) {
 		t.Fatalf("stdout = %q, want hooks.json path", stdout.String())
 	}
 
-	// Verify Codex notify config has both channels enabled with 2 events
+	// Verify Codex notify config has both channels enabled with all Codex events
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -433,7 +469,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 	if !cfg.Notify.Codex.Channels.Feishu.Enabled || !cfg.Notify.Codex.Channels.System.Enabled {
 		t.Fatalf("got %+v, want both channels enabled for Codex", cfg.Notify.Codex)
 	}
-	expectedEvents := []string{"permission_required", "run_completed"}
+	expectedEvents := []string{"run_completed"}
 	if !reflect.DeepEqual(cfg.Notify.Codex.Events, expectedEvents) {
 		t.Fatalf("Codex events = %#v, want %#v", cfg.Notify.Codex.Events, expectedEvents)
 	}
@@ -443,7 +479,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 // does not overwrite Claude Code's existing notify config
 func TestRunInitCodexDoesNotOverwriteClaudeCodeConfig(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -524,7 +560,7 @@ func TestRunInitCodexDoesNotOverwriteClaudeCodeConfig(t *testing.T) {
 // correctly updates the config (editing scenario)
 func TestRunInitEditSameAgentConfig(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -601,7 +637,7 @@ func TestRunInitEditSameAgentConfig(t *testing.T) {
 // does not overwrite Codex's existing notify config
 func TestRunInitClaudeCodeDoesNotOverwriteCodexConfig(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -666,6 +702,30 @@ func TestRunInitClaudeCodeDoesNotOverwriteCodexConfig(t *testing.T) {
 	// Claude Code config should have both channels enabled
 	if !got.Notify.ClaudeCode.Channels.Feishu.Enabled || !got.Notify.ClaudeCode.Channels.System.Enabled {
 		t.Fatal("ClaudeCode both channels should be enabled")
+	}
+}
+
+func TestRunUsageHeartbeatDryRunReportsDueMessage(t *testing.T) {
+	dir := t.TempDir()
+	setTestHome(t, dir)
+	cfg := config.Default()
+	cfg.Agent.Codex.Enabled = true
+	cfg.Notify.Codex.Channels.Feishu.Enabled = true
+	if err := config.Save(filepath.Join(dir, ".agent-notify", "config.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewStore(filepath.Join(dir, ".agent-notify", "state.json"))
+	if err := store.MarkSent("codex:run_completed:session:feishu", time.Now().Add(-31*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	err := Run(context.Background(), []string{"usage-heartbeat", "--dry-run"}, strings.NewReader(""), &stdout, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !strings.Contains(stdout.String(), "将发送使用率消息") {
+		t.Fatalf("stdout = %q, want due heartbeat message", stdout.String())
 	}
 }
 

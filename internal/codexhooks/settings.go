@@ -15,10 +15,7 @@ import (
 const hookCommandMarker = "handle-codex-hook"
 
 // managedEvents 是本插件托管的 Codex 事件列表。
-// Codex 当前可靠支持的事件只有 PermissionRequest 与 Stop，
-// 分别对应项目里的 permission_required / run_completed。
 var managedEvents = []string{
-	"PermissionRequest",
 	"Stop",
 }
 
@@ -77,6 +74,37 @@ func Install(path string, binaryPath string) error {
 			},
 		})
 		hooks[event] = entries
+	}
+	for event, raw := range hooks {
+		if containsManagedEvent(event) {
+			continue
+		}
+		entries := toAnySlice(raw)
+		cleaned := entries[:0]
+		for _, entry := range entries {
+			entryMap, ok := entry.(map[string]any)
+			if !ok {
+				cleaned = append(cleaned, entry)
+				continue
+			}
+			inner := toAnySlice(entryMap["hooks"])
+			keptInner := inner[:0]
+			for _, h := range inner {
+				if !isManagedHook(h) {
+					keptInner = append(keptInner, h)
+				}
+			}
+			if len(keptInner) == 0 {
+				continue
+			}
+			entryMap["hooks"] = keptInner
+			cleaned = append(cleaned, entryMap)
+		}
+		if len(cleaned) == 0 {
+			delete(hooks, event)
+			continue
+		}
+		hooks[event] = cleaned
 	}
 	settings["hooks"] = hooks
 
@@ -251,4 +279,13 @@ func toAnySlice(v any) []any {
 	default:
 		return nil
 	}
+}
+
+func containsManagedEvent(event string) bool {
+	for _, managedEvent := range managedEvents {
+		if managedEvent == event {
+			return true
+		}
+	}
+	return false
 }

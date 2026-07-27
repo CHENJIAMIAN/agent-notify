@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestBuildHookSettings_RegistersTwoEvents(t *testing.T) {
+func TestBuildHookSettings_RegistersAllCodexEvents(t *testing.T) {
 	got := BuildHookSettings("/tmp/agent-notify")
 
 	hooks, ok := got["hooks"].(map[string]any)
@@ -15,7 +15,7 @@ func TestBuildHookSettings_RegistersTwoEvents(t *testing.T) {
 		t.Fatalf("hooks type = %T, want map[string]any", got["hooks"])
 	}
 
-	for _, event := range []string{"PermissionRequest", "Stop"} {
+	for _, event := range []string{"Stop"} {
 		items, ok := hooks[event].([]map[string]any)
 		if !ok || len(items) != 1 {
 			t.Fatalf("%s entries missing or invalid: %v", event, hooks[event])
@@ -31,12 +31,8 @@ func TestBuildHookSettings_RegistersTwoEvents(t *testing.T) {
 			t.Fatalf("%s type = %v, want command", event, entryHooks[0]["type"])
 		}
 	}
-
-	// 不应注册 Codex 不支持的事件
-	for _, unsupported := range []string{"Notification", "PostToolUseFailure", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionStart"} {
-		if _, exists := hooks[unsupported]; exists {
-			t.Fatalf("hooks should not contain %s for Codex", unsupported)
-		}
+	if len(hooks) != 1 {
+		t.Fatalf("hook event count = %d, want 1", len(hooks))
 	}
 }
 
@@ -65,10 +61,11 @@ func TestInstall_MergesExistingHooks(t *testing.T) {
 	if !ok {
 		t.Fatal("hooks key missing or wrong type")
 	}
-	for _, key := range []string{"SessionStart", "PermissionRequest", "Stop"} {
-		if _, exists := hooks[key]; !exists {
-			t.Fatalf("hooks missing key %q after install", key)
-		}
+	if _, exists := hooks["SessionStart"]; !exists {
+		t.Fatal("existing SessionStart hook should be preserved")
+	}
+	if _, exists := hooks["Stop"]; !exists {
+		t.Fatal("Stop hook should be installed")
 	}
 }
 
@@ -149,6 +146,42 @@ func TestInstall_Idempotent(t *testing.T) {
 		if marked != 1 {
 			t.Fatalf("%s has %d agent-notify hooks after re-install, want 1", event, marked)
 		}
+	}
+}
+
+func TestInstall_RemovesStaleManagedHooksFromUnmanagedEvents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hooks.json")
+	existing := `{
+  "hooks": {
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "/tmp/agent-notify handle-codex-hook"}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "echo user-stop"}]}
+    ]
+  }
+}`
+	if err := os.WriteFile(path, []byte(existing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Install(path, "/tmp/agent-notify"); err != nil {
+		t.Fatalf("Install() error = %v", err)
+	}
+
+	got := readSettingsForTest(t, path)
+	hooks := got["hooks"].(map[string]any)
+	if _, exists := hooks["PostToolUse"]; exists {
+		t.Fatalf("PostToolUse should be removed after install, got %#v", hooks["PostToolUse"])
+	}
+	stopEntries := hooks["Stop"].([]any)
+	commands := collectCommandsForTest(stopEntries)
+	if !containsString(commands, "echo user-stop") {
+		t.Fatalf("user Stop hook lost: %v", commands)
+	}
+	if !containsSubstring(commands, hookCommandMarker) {
+		t.Fatalf("managed Stop hook missing: %v", commands)
 	}
 }
 

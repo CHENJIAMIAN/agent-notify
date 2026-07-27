@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,6 +81,35 @@ func (s *Store) ClearReservation(key string) error {
 	defer s.mu.Unlock()
 	delete(s.reservations, key)
 	return nil
+}
+
+// LatestSent returns the most recent successful delivery for an agent/channel pair.
+// Existing state files store these details in the dedupe key, so this remains
+// backward compatible with notification history written before heartbeat support.
+func (s *Store) LatestSent(agent, sender string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st, err := s.load()
+	if err != nil {
+		return time.Time{}, false, err
+	}
+
+	prefix := agent + ":"
+	suffix := ":" + sender
+	var latest time.Time
+	found := false
+	for key, sentAt := range st.LastSent {
+		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) {
+			continue
+		}
+		if !found || sentAt.After(latest) {
+			latest = sentAt
+			found = true
+		}
+	}
+
+	return latest, found, nil
 }
 
 func (s *Store) load() (fileState, error) {

@@ -22,7 +22,7 @@ type stubFeishuMessenger struct {
 	creatorAppID  string
 	creatorOpenID string
 	sentReceiveID string
-	sentCard      map[string]any
+	sentText      string
 	creatorErr    error
 	sendErr       error
 }
@@ -35,9 +35,9 @@ func (m *stubFeishuMessenger) CreatorOpenID(ctx context.Context, appID string) (
 	return m.creatorOpenID, nil
 }
 
-func (m *stubFeishuMessenger) SendCard(ctx context.Context, receiveOpenID string, card map[string]any) error {
+func (m *stubFeishuMessenger) SendText(ctx context.Context, receiveOpenID, content string) error {
 	m.sentReceiveID = receiveOpenID
-	m.sentCard = card
+	m.sentText = content
 	return m.sendErr
 }
 
@@ -71,20 +71,11 @@ func TestFeishuSenderSendUsesCLIConfigAndCreator(t *testing.T) {
 	if messenger.sentReceiveID != "ou_creator" {
 		t.Fatalf("receiveOpenID = %q, want ou_creator", messenger.sentReceiveID)
 	}
-	if messenger.sentCard == nil {
-		t.Fatal("sentCard is nil, want card")
+	if messenger.sentText == "" {
+		t.Fatal("sentText is empty, want text message")
 	}
-	// Verify card has header with title
-	header, ok := messenger.sentCard["header"].(map[string]any)
-	if !ok {
-		t.Fatal("card header is missing")
-	}
-	title, ok := header["title"].(map[string]any)
-	if !ok {
-		t.Fatal("card header title is missing")
-	}
-	if title["content"] == nil {
-		t.Fatal("card header title content is missing")
+	if !contains(messenger.sentText, "Claude Code 等待授权") {
+		t.Fatalf("sentText = %q, want title content", messenger.sentText)
 	}
 }
 
@@ -100,40 +91,35 @@ func TestFeishuSenderSendReturnsConfigError(t *testing.T) {
 	}
 }
 
-func TestBuildCardContainsBody(t *testing.T) {
+func TestBuildTextContainsBody(t *testing.T) {
 	sender := &FeishuSender{}
 	msg := Message{
 		Event:     "permission_required",
 		Title:     "测试标题",
-		Body:      "这是测试消息内容",
+		Body:      "[hooks.state] 已经写进 config.toml，说明 trust 已生效",
 		Workspace: "/test/path",
 	}
 
-	card := sender.buildCard(msg)
-
-	// 验证 card 结构
-	elements, ok := card["elements"].([]any)
-	if !ok {
-		t.Fatal("card elements should be a slice")
+	content := sender.buildText(msg)
+	if !contains(content, "[hooks.state] 已经写进 config.toml") {
+		t.Error("text should contain message body content")
 	}
+}
 
-	// 查找包含 Body 的元素
-	found := false
-	for _, el := range elements {
-		if elMap, ok := el.(map[string]any); ok {
-			if text, ok := elMap["text"].(map[string]any); ok {
-				if content, ok := text["content"].(string); ok {
-					if contains(content, "这是测试消息内容") {
-						found = true
-						break
-					}
-				}
-			}
-		}
+func TestBuildTextContainsWorkspaceAndPlainContent(t *testing.T) {
+	sender := &FeishuSender{}
+	content := sender.buildText(Message{
+		Event:     "run_completed",
+		Title:     "测试标题",
+		Body:      "[hooks.state] 已写入 config.toml",
+		Workspace: "D:\\Desktop\\agent-notify-setup",
+	})
+
+	if !contains(content, "[hooks.state] 已写入 config.toml") {
+		t.Fatalf("text = %q, want body content", content)
 	}
-
-	if !found {
-		t.Error("card should contain message body content")
+	if !contains(content, "D:\\Desktop\\agent-notify-setup") {
+		t.Fatalf("text = %q, want workspace content", content)
 	}
 }
 
@@ -146,63 +132,18 @@ func contains(s, substr string) bool {
 	return false
 }
 
-func TestBuildCardFooterDoesNotHardcodeClaudeCode(t *testing.T) {
+func TestBuildTextFooterDoesNotHardcodeClaudeCode(t *testing.T) {
 	sender := &FeishuSender{}
-	card := sender.buildCard(Message{Event: "run_completed", Title: "Codex 运行完成", Body: "done"})
-
-	elements, ok := card["elements"].([]any)
-	if !ok {
-		t.Fatal("card elements should be a slice")
-	}
-
-	foundClaudeCode := false
-	for _, el := range elements {
-		elMap, ok := el.(map[string]any)
-		if !ok || elMap["tag"] != "note" {
-			continue
-		}
-		noteElements, ok := elMap["elements"].([]any)
-		if !ok {
-			continue
-		}
-		for _, noteEl := range noteElements {
-			noteMap, ok := noteEl.(map[string]any)
-			if !ok {
-				continue
-			}
-			content, _ := noteMap["content"].(string)
-			if contains(content, "Claude Code") {
-				foundClaudeCode = true
-			}
-		}
-	}
-
-	if foundClaudeCode {
-		t.Fatal("card footer should not hardcode Claude Code")
+	content := sender.buildText(Message{Event: "run_completed", Title: "Codex 运行完成", Body: "done"})
+	if contains(content, "Claude Code") {
+		t.Fatal("text footer should not hardcode Claude Code")
 	}
 }
 
-func TestBuildCardOmitsWorkspaceForCodexNotification(t *testing.T) {
+func TestBuildTextOmitsWorkspaceForCodexNotification(t *testing.T) {
 	sender := &FeishuSender{}
-	card := sender.buildCard(Message{Event: "run_completed", Title: "运行完成", Body: "done", Workspace: "/tmp/project", Agent: "codex"})
-
-	elements, ok := card["elements"].([]any)
-	if !ok {
-		t.Fatal("card elements should be a slice")
-	}
-
-	for _, el := range elements {
-		elMap, ok := el.(map[string]any)
-		if !ok {
-			continue
-		}
-		text, ok := elMap["text"].(map[string]any)
-		if !ok {
-			continue
-		}
-		content, _ := text["content"].(string)
-		if contains(content, "**工作目录**") {
-			t.Fatalf("card should omit workspace for Codex notification, got %q", content)
-		}
+	content := sender.buildText(Message{Event: "run_completed", Title: "运行完成", Body: "done", Workspace: "/tmp/project", Agent: "codex"})
+	if contains(content, "/tmp/project") {
+		t.Fatalf("text should omit workspace for Codex notification, got %q", content)
 	}
 }

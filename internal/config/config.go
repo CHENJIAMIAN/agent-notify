@@ -97,8 +97,7 @@ type BehaviorConfig struct {
 
 func Default() Config {
 	allEvents := []string{"permission_required", "input_required", "run_completed", "run_failed"}
-	// Codex hooks 当前可靠支持的两个事件
-	codexEvents := []string{"permission_required", "run_completed"}
+	codexEvents := []string{"run_completed"}
 	// ZCode hooks 支持的事件：与 Claude Code 基本一致，但没有 input_required
 	// （ZCode 没有 Notification 事件），并新增 session_start。
 	zcodeEvents := []string{"session_start", "permission_required", "run_completed", "run_failed"}

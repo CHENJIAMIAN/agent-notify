@@ -38,7 +38,7 @@ func (clientToolsConfigProvider) Parse() (FeishuCLIConfig, error) {
 
 type feishuMessenger interface {
 	CreatorOpenID(ctx context.Context, appID string) (string, error)
-	SendCard(ctx context.Context, receiveOpenID string, card map[string]any) error
+	SendText(ctx context.Context, receiveOpenID, content string) error
 }
 
 type sdkFeishuMessenger struct {
@@ -79,124 +79,28 @@ func (s *FeishuSender) Send(ctx context.Context, msg Message) error {
 		return err
 	}
 
-	card := s.buildCard(msg)
-	return messenger.SendCard(ctx, creatorOpenID, card)
+	content := s.buildText(msg)
+	return messenger.SendText(ctx, creatorOpenID, content)
 }
 
-// buildCard creates a rich interactive card for Feishu notification
-func (s *FeishuSender) buildCard(msg Message) map[string]any {
-	// Event emoji mapping
-	eventEmoji := map[string]string{
-		"permission_required": "🔐",
-		"input_required":      "⌨️",
-		"run_completed":       "✅",
-		"run_failed":          "❌",
-	}
-	emoji := eventEmoji[msg.Event]
-	if emoji == "" {
-		emoji = "🔔"
-	}
-
-	// Event type mapping for display
-	eventType := map[string]string{
-		"permission_required": "等待授权",
-		"input_required":      "等待输入",
-		"run_completed":       "运行完成",
-		"run_failed":          "运行失败",
-	}
-	eventName := eventType[msg.Event]
-	if eventName == "" {
-		eventName = msg.Event
-	}
-
+func (s *FeishuSender) buildText(msg Message) string {
+	emoji := eventEmoji(msg.Event)
+	eventName := eventDisplayName(msg.Event)
 	timestamp := time.Now().Format("2006-01-02 15:04:05")
-	isCodex := msg.Agent == "codex"
 	footerText := "🤖 Agent Notify"
-	if isCodex {
+	if msg.Agent == "codex" {
 		footerText = "🤖 Codex Agent Notify"
 	}
 
-	elements := []any{
-		map[string]any{
-			"tag": "div",
-			"fields": []any{
-				map[string]any{
-					"is_short": true,
-					"text": map[string]any{
-						"tag":     "lark_md",
-						"content": fmt.Sprintf("**事件类型**\n%s", eventName),
-					},
-				},
-				map[string]any{
-					"is_short": true,
-					"text": map[string]any{
-						"tag":     "lark_md",
-						"content": fmt.Sprintf("**时间**\n%s", timestamp),
-					},
-				},
-			},
-		},
-		map[string]any{
-			"tag": "div",
-			"text": map[string]any{
-				"tag":     "lark_md",
-				"content": fmt.Sprintf("**消息内容**\n%s", msg.Body),
-			},
-		},
+	content := fmt.Sprintf("%s %s\n\n", emoji, msg.Title)
+	content += fmt.Sprintf("事件类型：%s\n", eventName)
+	content += fmt.Sprintf("时间：%s\n\n", timestamp)
+	content += fmt.Sprintf("消息内容：\n%s\n", msg.Body)
+	if msg.Workspace != "" && msg.Agent != "codex" {
+		content += fmt.Sprintf("\n工作目录：\n%s\n", msg.Workspace)
 	}
-	if msg.Workspace != "" && !isCodex {
-		elements = append(elements, map[string]any{
-			"tag": "div",
-			"text": map[string]any{
-				"tag":     "lark_md",
-				"content": fmt.Sprintf("**工作目录**\n`%s`", msg.Workspace),
-			},
-		})
-	}
-	elements = append(elements,
-		map[string]any{
-			"tag": "hr",
-		},
-		map[string]any{
-			"tag": "note",
-			"elements": []any{
-				map[string]any{
-					"tag":     "plain_text",
-					"content": footerText,
-				},
-			},
-		},
-	)
-
-	return map[string]any{
-		"config": map[string]any{
-			"wide_screen_mode": true,
-		},
-		"header": map[string]any{
-			"title": map[string]any{
-				"tag":     "plain_text",
-				"content": fmt.Sprintf("%s %s", emoji, msg.Title),
-			},
-			"template": s.getHeaderColor(msg.Event),
-		},
-		"elements": elements,
-	}
-}
-
-// getHeaderColor returns the header color based on event type
-func (s *FeishuSender) getHeaderColor(event string) string {
-	switch event {
-	case "permission_required":
-		return "orange"
-	case "input_required":
-		return "blue"
-	case "run_completed":
-		return "green"
-	case "run_failed":
-		return "red"
-	default:
-		return "turquoise"
-	}
+	content += fmt.Sprintf("\n%s", footerText)
+	return content
 }
 
 func newSDKFeishuMessenger(appID, appSecret string) (feishuMessenger, error) {
@@ -227,8 +131,10 @@ func (m *sdkFeishuMessenger) CreatorOpenID(ctx context.Context, appID string) (s
 	return *resp.Data.App.CreatorId, nil
 }
 
-func (m *sdkFeishuMessenger) SendCard(ctx context.Context, receiveOpenID string, card map[string]any) error {
-	content, err := json.Marshal(card)
+func (m *sdkFeishuMessenger) SendText(ctx context.Context, receiveOpenID, content string) error {
+	payload, err := json.Marshal(map[string]string{
+		"text": content,
+	})
 	if err != nil {
 		return err
 	}
@@ -237,8 +143,8 @@ func (m *sdkFeishuMessenger) SendCard(ctx context.Context, receiveOpenID string,
 		ReceiveIdType("open_id").
 		Body(larkim.NewCreateMessageReqBodyBuilder().
 			ReceiveId(receiveOpenID).
-			MsgType("interactive").
-			Content(string(content)).
+			MsgType("text").
+			Content(string(payload)).
 			Uuid(uuid.NewString()).
 			Build()).
 		Build()

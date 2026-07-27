@@ -53,6 +53,19 @@ func TestParseStop(t *testing.T) {
 	}
 }
 
+func TestParseStopKeepsLongAssistantMessage(t *testing.T) {
+	longMessage := strings.Repeat("0123456789", 30)
+	raw := []byte(`{"hook_event_name":"Stop","session_id":"s","cwd":"/tmp","last_assistant_message":"` + longMessage + `"}`)
+
+	msg, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	if msg.Body != longMessage {
+		t.Fatalf("Body length = %d, want %d without truncation", len(msg.Body), len(longMessage))
+	}
+}
+
 func TestParseStopFallsBackToDefaultBody(t *testing.T) {
 	raw := []byte(`{"hook_event_name":"Stop","session_id":"s","cwd":"/tmp","last_assistant_message":""}`)
 
@@ -65,29 +78,58 @@ func TestParseStopFallsBackToDefaultBody(t *testing.T) {
 	}
 }
 
+func TestParseUserPromptSubmit(t *testing.T) {
+	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/tmp","message":"请继续处理"}`)
+
+	msg, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	if msg.Event != "input_required" {
+		t.Fatalf("Event = %q, want input_required", msg.Event)
+	}
+	if !strings.Contains(msg.Body, "请继续处理") {
+		t.Fatalf("Body = %q, want submitted prompt", msg.Body)
+	}
+}
+
+func TestParseToolUseEvents(t *testing.T) {
+	raw := []byte(`{"hook_event_name":"PostToolUse","session_id":"s","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"pwd","timeout_ms":1000}}`)
+	msg, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	if msg.Event != "tool_use" {
+		t.Fatalf("Event = %q, want tool_use", msg.Event)
+	}
+	if !strings.Contains(msg.Body, "工具调用已完成") || !strings.Contains(msg.Body, "Bash") {
+		t.Fatalf("Body = %q, want tool name and completed state", msg.Body)
+	}
+	if !strings.Contains(msg.Body, `"command": "pwd"`) || !strings.Contains(msg.Body, `"timeout_ms": 1000`) {
+		t.Fatalf("Body = %q, want formatted tool_input", msg.Body)
+	}
+}
+
+func TestParsePostToolUseFailure(t *testing.T) {
+	raw := []byte(`{"hook_event_name":"PostToolUseFailure","session_id":"s","cwd":"/tmp","tool_name":"Bash","message":"命令执行失败"}`)
+
+	msg, err := ParseMessage(raw)
+	if err != nil {
+		t.Fatalf("ParseMessage() error = %v", err)
+	}
+	if msg.Event != "run_failed" {
+		t.Fatalf("Event = %q, want run_failed", msg.Event)
+	}
+	if !strings.Contains(msg.Body, "命令执行失败") {
+		t.Fatalf("Body = %q, want failure message", msg.Body)
+	}
+}
+
 func TestParseUnsupportedEvent(t *testing.T) {
-	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/tmp"}`)
+	raw := []byte(`{"hook_event_name":"Notification","session_id":"s","cwd":"/tmp"}`)
 
 	_, err := ParseMessage(raw)
 	if err == nil {
 		t.Fatal("ParseMessage() expected error for unsupported event")
-	}
-}
-
-func TestTruncateMessage(t *testing.T) {
-	tests := []struct {
-		in    string
-		limit int
-		want  string
-	}{
-		{"", 10, ""},
-		{"short", 10, "short"},
-		{"1234567890ab", 10, "1234567..."},
-	}
-	for _, tt := range tests {
-		got := truncateMessage(tt.in, tt.limit)
-		if got != tt.want {
-			t.Fatalf("truncateMessage(%q, %d) = %q, want %q", tt.in, tt.limit, got, tt.want)
-		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 func TestDefaultConfigUsesAgentScopedNotifyConfig(t *testing.T) {
 	cfg := Default()
 	allEvents := []string{"permission_required", "input_required", "run_completed", "run_failed"}
+	codexEvents := []string{"run_completed"}
 
 	if cfg.Version != 1 {
 		t.Fatalf("Version = %d, want 1", cfg.Version)
@@ -42,6 +43,9 @@ func TestDefaultConfigUsesAgentScopedNotifyConfig(t *testing.T) {
 	}
 	if cfg.Notify.Codex.Channels.Bark.Enabled {
 		t.Fatal("Codex bark should be disabled by default")
+	}
+	if !reflect.DeepEqual(cfg.Notify.Codex.Events, codexEvents) {
+		t.Fatalf("Codex events = %#v, want %#v", cfg.Notify.Codex.Events, codexEvents)
 	}
 }
 

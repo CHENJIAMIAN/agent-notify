@@ -22,5 +22,5 @@ func Handle(ctx context.Context, cfg config.Config, statePath, logPath string, s
 		return state.AppendLog(logPath, fmt.Sprintf("skip event: %v", err))
 	}
 
-	return agenthooks.Dispatch(ctx, cfg, statePath, logPath, msg)
+	return agenthooks.EnqueueAndTrigger(ctx, cfg, statePath, logPath, msg)
 }

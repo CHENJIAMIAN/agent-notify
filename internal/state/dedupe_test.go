@@ -68,3 +68,33 @@ func TestStoreReserveSendPreventsDuplicateInFlightSend(t *testing.T) {
 		t.Fatalf("third ReserveSend() = (%v, %v), want (true, nil)", allow, err)
 	}
 }
+
+func TestStoreLatestSentFiltersByAgentAndSender(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	store := NewStore(path)
+	now := time.Date(2026, 4, 5, 12, 0, 0, 0, time.UTC)
+
+	entries := map[string]time.Time{
+		"claude_code:run_completed:claude-session:feishu": now.Add(3 * time.Minute),
+		"codex:run_completed:codex-session:bark":          now.Add(4 * time.Minute),
+		"codex:run_completed:codex-session:feishu":        now.Add(2 * time.Minute),
+		"codex:usage_heartbeat:heartbeat:feishu":          now.Add(5 * time.Minute),
+	}
+	for key, sentAt := range entries {
+		if err := store.MarkSent(key, sentAt); err != nil {
+			t.Fatalf("MarkSent(%q) error = %v", key, err)
+		}
+	}
+
+	got, found, err := store.LatestSent("codex", "feishu")
+	if err != nil {
+		t.Fatalf("LatestSent() error = %v", err)
+	}
+	if !found {
+		t.Fatal("LatestSent() found = false, want true")
+	}
+	want := now.Add(5 * time.Minute)
+	if !got.Equal(want) {
+		t.Fatalf("LatestSent() = %v, want %v", got, want)
+	}
+}

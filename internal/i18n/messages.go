@@ -46,6 +46,7 @@ var catalog = map[string]map[Lang]string{
 	"event.run_completed":       {ZhCN: "任务完成 (run_completed)", EnUS: "Task Completed"},
 	"event.run_failed":          {ZhCN: "任务失败 (run_failed)", EnUS: "Task Failed"},
 	"event.session_start":       {ZhCN: "会话开始 (session_start)", EnUS: "Session Start"},
+	"event.tool_use":            {ZhCN: "工具调用 (tool_use)", EnUS: "Tool Use"},
 
 	// ── Webhook URL prompts ────────────────────────────────────
 	"prompt.wechat_webhook":   {ZhCN: "企业微信群机器人 Webhook URL", EnUS: "WeChat Work Bot Webhook URL"},
