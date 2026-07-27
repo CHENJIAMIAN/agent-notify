@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hellolib/agent-notify/internal/app/tester"
 	"github.com/hellolib/agent-notify/internal/config"
-	"github.com/hellolib/agent-notify/internal/notify"
 	"github.com/hellolib/agent-notify/internal/state"
+	"github.com/hellolib/agent-notify/internal/testutil"
 )
 
 type fakePrompter struct {
@@ -76,28 +76,6 @@ func useFakePrompter(t *testing.T, prompter *fakePrompter) {
 	t.Cleanup(func() {
 		newPrompter = oldFactory
 	})
-}
-
-type fakeFeishuPreparer struct{}
-
-func (fakeFeishuPreparer) EnsureReady(context.Context) error {
-	return nil
-}
-
-type fakeNotificationSender struct{}
-
-func (fakeNotificationSender) Name() string {
-	return "fake"
-}
-
-func (fakeNotificationSender) Send(context.Context, notify.Message) error {
-	return nil
-}
-
-func setTestHome(t *testing.T, dir string) {
-	t.Helper()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
 }
 
 func TestRunRootHelp(t *testing.T) {
@@ -193,6 +171,10 @@ func TestRunVersionFlag(t *testing.T) {
 }
 
 func TestRunInitWritesConfig(t *testing.T) {
+	// --settings 在 init 里是 no-op（见 actions.go），claude hook 实际写 HOME/.claude，
+	// 必须隔离 HOME，否则会污染真实 ~/.claude/settings.json。
+	testutil.IsolateHome(t)
+	testutil.FakeAgentsOnPath(t)
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	settingsPath := filepath.Join(dir, "settings.json")
@@ -252,23 +234,27 @@ func TestRunInitWritesConfig(t *testing.T) {
 	}
 }
 
-func TestRunTestFeishuIgnoresEnabledFlag(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+func TestRunTestFeishuWithoutConfig(t *testing.T) {
+	testutil.IsolateHome(t)
+
+	// Test Feishu intentionally ignores channel enabled flags and always tries to send.
+	// Mock the preparer so tests never launch interactive Feishu CLI login.
+	oldPrepare := prepareFeishuCLI
+	prepareFeishuCLI = func(ctx context.Context) error {
+		return fmt.Errorf("feishu CLI not ready")
+	}
+	defer func() {
+		prepareFeishuCLI = oldPrepare
+	}()
 
 	var stdout bytes.Buffer
-	svc := tester.NewService(
-		tester.WithFeishuPreparer(fakeFeishuPreparer{}),
-		tester.WithFeishuSender(fakeNotificationSender{}),
-	)
-	result, err := svc.TestFeishu(context.Background())
-	if err != nil {
-		t.Fatalf("TestFeishu() error = %v", err)
+	err := Run(context.Background(), []string{"test", "feishu"}, strings.NewReader(""), &stdout, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("Run() error = nil, want preparer error")
 	}
-	if !strings.Contains(result.Message, "飞书测试通知已发送") {
-		t.Fatalf("message = %q, want sent confirmation", result.Message)
+	if !strings.Contains(err.Error(), "feishu CLI not ready") {
+		t.Fatalf("err = %v, want preparer error", err)
 	}
-	_ = stdout
 }
 
 func TestRunPrintHooks(t *testing.T) {
@@ -280,7 +266,7 @@ func TestRunPrintHooks(t *testing.T) {
 	if !strings.Contains(stdout.String(), "PermissionRequest") {
 		t.Fatalf("stdout = %q, want PermissionRequest", stdout.String())
 	}
-	if !strings.Contains(stdout.String(), "/tmp/agent-notify handle-claude-hook") {
+	if !strings.Contains(stdout.String(), `\"/tmp/agent-notify\" handle-claude-hook`) {
 		t.Fatalf("stdout = %q, want binary command", stdout.String())
 	}
 }
@@ -300,8 +286,7 @@ func TestRunDoctorWithoutConfig(t *testing.T) {
 }
 
 func TestRunDoctorDetectsCodexHookConfig(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
 	if err := os.MkdirAll(filepath.Join(dir, ".codex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +325,8 @@ func TestRunDoctorDetectsCodexHookConfig(t *testing.T) {
 }
 
 func TestRunInitCanDisableSystemNotification(t *testing.T) {
+	testutil.IsolateHome(t) // init 忽略 --settings，claude hook 落到 HOME/.claude，需隔离
+	testutil.FakeAgentsOnPath(t)
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	settingsPath := filepath.Join(dir, "settings.json")
@@ -378,6 +365,8 @@ func TestRunInitCanDisableSystemNotification(t *testing.T) {
 }
 
 func TestRunInitPartialEventsSelection(t *testing.T) {
+	testutil.IsolateHome(t) // init 忽略 --settings，claude hook 落到 HOME/.claude，需隔离
+	testutil.FakeAgentsOnPath(t)
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	settingsPath := filepath.Join(dir, "settings.json")
@@ -415,8 +404,8 @@ func TestRunInitPartialEventsSelection(t *testing.T) {
 }
 
 func TestRunInitInstallsCodexHookConfig(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
+	testutil.FakeAgentsOnPath(t)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -426,7 +415,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		prepareFeishuCLI = oldPrepare
 	}()
 
-	// Codex init: agent → channels → events
+	// Codex 只托管 Stop，避免工具调用期间产生噪音通知。
 	useFakePrompter(t, &fakePrompter{
 		selects: []string{"codex"},
 		multi: [][]string{
@@ -452,7 +441,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 			t.Fatalf("hooks.json = %q, want substring %q", got, want)
 		}
 	}
-	for _, unwanted := range []string{`"SessionStart"`, `"UserPromptSubmit"`, `"PermissionRequest"`, `"PostToolUse"`, `"PostToolUseFailure"`} {
+	for _, unwanted := range []string{`"SessionStart"`, `"PermissionRequest"`, `"UserPromptSubmit"`, `"PreToolUse"`, `"PostToolUse"`, `"PostToolUseFailure"`} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("hooks.json = %q, should not contain %q", got, unwanted)
 		}
@@ -461,7 +450,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		t.Fatalf("stdout = %q, want hooks.json path", stdout.String())
 	}
 
-	// Verify Codex notify config has both channels enabled with all Codex events
+	// Verify Codex notify config has both channels enabled with the Stop event.
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -478,8 +467,8 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 // TestRunInitCodexDoesNotOverwriteClaudeCodeConfig verifies that initializing Codex
 // does not overwrite Claude Code's existing notify config
 func TestRunInitCodexDoesNotOverwriteClaudeCodeConfig(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
+	testutil.FakeAgentsOnPath(t)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -559,8 +548,8 @@ func TestRunInitCodexDoesNotOverwriteClaudeCodeConfig(t *testing.T) {
 // TestRunInitEditSameAgentConfig verifies that re-configuring the same agent
 // correctly updates the config (editing scenario)
 func TestRunInitEditSameAgentConfig(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
+	testutil.FakeAgentsOnPath(t)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -636,8 +625,8 @@ func TestRunInitEditSameAgentConfig(t *testing.T) {
 // TestRunInitClaudeCodeDoesNotOverwriteCodexConfig verifies that initializing Claude Code
 // does not overwrite Codex's existing notify config
 func TestRunInitClaudeCodeDoesNotOverwriteCodexConfig(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
+	testutil.FakeAgentsOnPath(t)
 	configPath := filepath.Join(dir, "config.yaml")
 
 	// Mock prepareFeishuCLI to avoid actual feishu CLI interaction
@@ -706,8 +695,7 @@ func TestRunInitClaudeCodeDoesNotOverwriteCodexConfig(t *testing.T) {
 }
 
 func TestRunUsageHeartbeatDryRunReportsDueMessage(t *testing.T) {
-	dir := t.TempDir()
-	setTestHome(t, dir)
+	dir := testutil.IsolateHome(t)
 	cfg := config.Default()
 	cfg.Agent.Codex.Enabled = true
 	cfg.Notify.Codex.Channels.Feishu.Enabled = true
@@ -715,7 +703,7 @@ func TestRunUsageHeartbeatDryRunReportsDueMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := state.NewStore(filepath.Join(dir, ".agent-notify", "state.json"))
-	if err := store.MarkSent("codex:run_completed:session:feishu", time.Now().Add(-31*time.Minute)); err != nil {
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, time.Now().Add(-31*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 

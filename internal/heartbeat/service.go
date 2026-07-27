@@ -98,7 +98,7 @@ func (s *Service) Run(ctx context.Context, dryRun bool) (Result, error) {
 		_ = s.store.ClearReservation(heartbeatKey)
 		return Result{Status: StatusWouldSend, LastSentAt: lastSentAt}, err
 	}
-	if err := s.store.MarkSent(heartbeatKey, now); err != nil {
+	if err := s.store.MarkSent(heartbeatKey, s.interval, now); err != nil {
 		return Result{Status: StatusSent, LastSentAt: lastSentAt}, err
 	}
 

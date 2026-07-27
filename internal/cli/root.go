@@ -16,7 +16,7 @@ type Streams struct {
 func NewRootCmd(ctx context.Context, streams Streams) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "agent-notify",
-		Short:         "Configure Claude Code notifications",
+		Short:         "Configure notifications for AI coding agents",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		CompletionOptions: cobra.CompletionOptions{
@@ -35,6 +35,7 @@ func NewRootCmd(ctx context.Context, streams Streams) *cobra.Command {
 		newInitCmd(streams),
 		newClaudeCmd(streams),
 		newZcodeCmd(streams),
+		newGrokCmd(streams),
 		newTestCmd(ctx, streams),
 		newDoctorCmd(streams),
 		newUsageHeartbeatCmd(ctx, streams),
@@ -42,6 +43,8 @@ func NewRootCmd(ctx context.Context, streams Streams) *cobra.Command {
 		newHandleClaudeHookCmd(ctx, streams),
 		newHandleCodexHookCmd(ctx, streams),
 		newHandleZcodeHookCmd(ctx, streams),
+		newHandleGrokHookCmd(ctx, streams),
+		newLinuxNotifyWaitCmd(ctx),
 	)
 
 	return root

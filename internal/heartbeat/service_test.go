@@ -28,7 +28,7 @@ func (s *fakeSender) Send(_ context.Context, msg notify.Message) error {
 
 func TestRunSkipsWithoutCodexFeishuHistory(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
-	if err := store.MarkSent("claude_code:run_completed:session:feishu", time.Now().Add(-time.Hour)); err != nil {
+	if err := store.MarkSent("claude_code:run_completed:session:feishu", 30*time.Minute, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
@@ -50,7 +50,7 @@ func TestRunSkipsRecentCodexFeishuDelivery(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
 	lastSentAt := now.Add(-29 * time.Minute)
-	if err := store.MarkSent("codex:run_completed:session:feishu", lastSentAt); err != nil {
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
@@ -73,7 +73,7 @@ func TestRunSendsAfterThirtyMinutesAndRecordsHeartbeat(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
 	lastSentAt := now.Add(-30 * time.Minute)
-	if err := store.MarkSent("codex:run_completed:session:feishu", lastSentAt); err != nil {
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
@@ -110,7 +110,7 @@ func TestRunDryRunDoesNotSendOrRecord(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
 	lastSentAt := now.Add(-31 * time.Minute)
-	if err := store.MarkSent("codex:run_completed:session:feishu", lastSentAt); err != nil {
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
@@ -140,7 +140,7 @@ func TestRunClearsReservationAfterSendFailure(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
 	lastSentAt := now.Add(-31 * time.Minute)
-	if err := store.MarkSent("codex:run_completed:session:feishu", lastSentAt); err != nil {
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{err: errors.New("network unavailable")}

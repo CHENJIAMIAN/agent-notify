@@ -8,20 +8,42 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hellolib/agent-notify/internal/common"
 )
 
+const (
+	lockTimeout          = 2 * time.Second
+	reservationMaxAge    = 24 * time.Hour
+	deliveryKeySeparator = "\x00"
+)
+
+// Store is a file-backed deduplication store. Hook handlers run in separate
+// processes, so reservations and updates are protected by an OS file lock.
 type Store struct {
-	path         string
-	mu           sync.Mutex
-	reservations map[string]time.Time
+	path string
+	mu   sync.Mutex
 }
 
 type fileState struct {
-	LastSent map[string]time.Time `json:"last_sent"`
+	LastSent     map[string]time.Time `json:"last_sent"`
+	Reservations map[string]time.Time `json:"reservations,omitempty"`
+	LastActivity map[string]time.Time `json:"last_activity,omitempty"`
 }
 
 func NewStore(path string) *Store {
-	return &Store{path: path, reservations: map[string]time.Time{}}
+	return &Store{path: path}
+}
+
+func (s *Store) lockPath() string {
+	return s.path + ".lock"
+}
+
+func (s *Store) acquireLock() *common.FileLock {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return nil
+	}
+	return common.AcquireFileLock(s.lockPath(), lockTimeout)
 }
 
 func (s *Store) ShouldSend(key string, window time.Duration, now time.Time) (bool, error) {
@@ -30,77 +52,118 @@ func (s *Store) ShouldSend(key string, window time.Duration, now time.Time) (boo
 
 	st, err := s.load()
 	if err != nil {
-		return false, err
+		return true, err
 	}
-
-	last, ok := st.LastSent[key]
-	if ok && now.Sub(last) < window {
+	if last, ok := st.LastSent[key]; ok && now.Sub(last) < window {
 		return false, nil
 	}
-
 	return true, nil
 }
 
+// ReserveSend persists an in-flight reservation so independent hook processes
+// cannot emit the same notification concurrently. If the lock cannot be
+// acquired within the short timeout, delivery intentionally fails open.
 func (s *Store) ReserveSend(key string, window time.Duration, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	lock := s.acquireLock()
+	if lock == nil {
+		return true, nil
+	}
+	defer lock.Release()
+
 	st, err := s.load()
 	if err != nil {
-		return false, err
+		return true, err
 	}
+	cleanupReservations(&st, now)
 
-	last, ok := st.LastSent[key]
-	if ok && now.Sub(last) < window {
+	if last, ok := st.LastSent[key]; ok && now.Sub(last) < window {
 		return false, nil
 	}
-	if reservedAt, ok := s.reservations[key]; ok && now.Sub(reservedAt) < window {
+	if reservedAt, ok := st.Reservations[key]; ok && now.Sub(reservedAt) < window {
 		return false, nil
 	}
 
-	s.reservations[key] = now
+	st.Reservations[key] = now
+	if err := s.save(st); err != nil {
+		return true, err
+	}
 	return true, nil
 }
 
-func (s *Store) MarkSent(key string, now time.Time) error {
+// MarkSent records a successful delivery, updates the durable activity index
+// used by the heartbeat, and prunes only the short-lived dedupe entries.
+func (s *Store) MarkSent(key string, window time.Duration, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	lock := s.acquireLock()
+	defer lock.Release()
 
 	st, err := s.load()
 	if err != nil {
 		return err
 	}
+	if window > 0 {
+		for sentKey, sentAt := range st.LastSent {
+			if now.After(sentAt) && now.Sub(sentAt) > window {
+				delete(st.LastSent, sentKey)
+			}
+		}
+	}
+	cleanupReservations(&st, now)
 
 	st.LastSent[key] = now
-	delete(s.reservations, key)
+	delete(st.Reservations, key)
+	if activityKey := deliveryKeyFromDedupeKey(key); activityKey != "" {
+		st.LastActivity[activityKey] = now
+	}
 	return s.save(st)
 }
 
 func (s *Store) ClearReservation(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.reservations, key)
-	return nil
+
+	lock := s.acquireLock()
+	defer lock.Release()
+
+	st, err := s.load()
+	if err != nil {
+		return err
+	}
+	if _, ok := st.Reservations[key]; !ok {
+		return nil
+	}
+	delete(st.Reservations, key)
+	return s.save(st)
 }
 
-// LatestSent returns the most recent successful delivery for an agent/channel pair.
-// Existing state files store these details in the dedupe key, so this remains
-// backward compatible with notification history written before heartbeat support.
+// LatestSent returns the most recent successful delivery for an agent/channel
+// pair. Existing state files have no activity index, so the legacy dedupe map
+// remains a backward-compatible fallback until the next successful delivery.
 func (s *Store) LatestSent(agent, sender string) (time.Time, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	lock := common.AcquireFileLock(s.lockPath(), lockTimeout)
+	defer lock.Release()
 
 	st, err := s.load()
 	if err != nil {
 		return time.Time{}, false, err
 	}
+	want := deliveryKey(agent, sender)
+	if sentAt, ok := st.LastActivity[want]; ok {
+		return sentAt, true, nil
+	}
 
-	prefix := agent + ":"
-	suffix := ":" + sender
 	var latest time.Time
 	found := false
 	for key, sentAt := range st.LastSent {
-		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) {
+		if deliveryKeyFromDedupeKey(key) != want {
 			continue
 		}
 		if !found || sentAt.After(latest) {
@@ -108,38 +171,77 @@ func (s *Store) LatestSent(agent, sender string) (time.Time, bool, error) {
 			found = true
 		}
 	}
-
 	return latest, found, nil
 }
 
 func (s *Store) load() (fileState, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fileState{LastSent: map[string]time.Time{}}, nil
+		return newFileState(), nil
 	}
 	if err != nil {
 		return fileState{}, err
 	}
 
-	var st fileState
+	st := newFileState()
 	if err := json.Unmarshal(data, &st); err != nil {
-		return fileState{}, err
+		// A torn write from an older version must not permanently silence hooks.
+		return newFileState(), nil
 	}
-	if st.LastSent == nil {
-		st.LastSent = map[string]time.Time{}
-	}
+	ensureStateMaps(&st)
 	return st, nil
 }
 
 func (s *Store) save(st fileState) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-
+	ensureStateMaps(&st)
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
+	return common.WriteFileAtomic(s.path, data, 0o644)
+}
 
-	return os.WriteFile(s.path, data, 0o644)
+func newFileState() fileState {
+	return fileState{
+		LastSent:     map[string]time.Time{},
+		Reservations: map[string]time.Time{},
+		LastActivity: map[string]time.Time{},
+	}
+}
+
+func ensureStateMaps(st *fileState) {
+	if st.LastSent == nil {
+		st.LastSent = map[string]time.Time{}
+	}
+	if st.Reservations == nil {
+		st.Reservations = map[string]time.Time{}
+	}
+	if st.LastActivity == nil {
+		st.LastActivity = map[string]time.Time{}
+	}
+}
+
+func cleanupReservations(st *fileState, now time.Time) {
+	for key, reservedAt := range st.Reservations {
+		if now.After(reservedAt) && now.Sub(reservedAt) > reservationMaxAge {
+			delete(st.Reservations, key)
+		}
+	}
+}
+
+func deliveryKey(agent, sender string) string {
+	return agent + deliveryKeySeparator + sender
+}
+
+func deliveryKeyFromDedupeKey(key string) string {
+	if parts := strings.Split(key, deliveryKeySeparator); len(parts) >= 2 {
+		return deliveryKey(parts[0], parts[len(parts)-1])
+	}
+
+	first := strings.Index(key, ":")
+	last := strings.LastIndex(key, ":")
+	if first <= 0 || last <= first || last == len(key)-1 {
+		return ""
+	}
+	return deliveryKey(key[:first], key[last+1:])
 }

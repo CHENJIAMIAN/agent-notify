@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/hellolib/agent-notify/internal/common"
 )
@@ -15,7 +14,10 @@ import (
 const hookCommandMarker = "handle-claude-hook"
 
 // managedEvents 是本插件托管的 Claude Code 事件列表。
+// SessionStart 仅用于 Linux 点击聚焦的窗口捕获（见 agenthooks.Dispatch），
+// 不产生任何通知；其它平台收到即 no-op。
 var managedEvents = []string{
+	"SessionStart",
 	"PermissionRequest",
 	"Notification",
 	"Stop",
@@ -24,7 +26,7 @@ var managedEvents = []string{
 
 func BuildHookSettings(binaryPath string) map[string]any {
 	binaryPath = common.ResolveBinaryPath(binaryPath)
-	command := binaryPath + " " + hookCommandMarker
+	command := common.QuotePathForShell(binaryPath) + " " + hookCommandMarker
 
 	entry := func() []map[string]any {
 		return []map[string]any{
@@ -55,7 +57,7 @@ func Install(path string, binaryPath string) error {
 	}
 
 	binaryPath = common.ResolveBinaryPath(binaryPath)
-	command := binaryPath + " " + hookCommandMarker
+	command := common.QuotePathForShell(binaryPath) + " " + hookCommandMarker
 
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
@@ -63,10 +65,11 @@ func Install(path string, binaryPath string) error {
 	}
 
 	for _, event := range managedEvents {
-		if eventHasManagedHook(hooks, event) {
+		// 已有托管 hook:同步 command(路径可能已过期,issue #34)后跳过追加
+		if found, _ := common.SyncManagedHookCommand(hooks, event, hookCommandMarker, command); found {
 			continue
 		}
-		entries := toAnySlice(hooks[event])
+		entries := common.ToAnySlice(hooks[event])
 		entries = append(entries, map[string]any{
 			"hooks": []any{
 				map[string]any{
@@ -106,7 +109,7 @@ func IsInstalled(path string) (bool, error) {
 	}
 
 	for _, event := range managedEvents {
-		if eventHasManagedHook(hooks, event) {
+		if common.EventHasManagedHook(hooks, event, hookCommandMarker) {
 			return true, nil
 		}
 	}
@@ -137,7 +140,7 @@ func Uninstall(path string) error {
 	}
 
 	for event, raw := range hooks {
-		entries := toAnySlice(raw)
+		entries := common.ToAnySlice(raw)
 		cleaned := entries[:0]
 		for _, entry := range entries {
 			entryMap, ok := entry.(map[string]any)
@@ -145,10 +148,10 @@ func Uninstall(path string) error {
 				cleaned = append(cleaned, entry)
 				continue
 			}
-			inner := toAnySlice(entryMap["hooks"])
+			inner := common.ToAnySlice(entryMap["hooks"])
 			keptInner := inner[:0]
 			for _, h := range inner {
-				if !isManagedHook(h) {
+				if !common.IsManagedHook(h, hookCommandMarker) {
 					keptInner = append(keptInner, h)
 				}
 			}
@@ -200,46 +203,6 @@ func writeSettings(path string, settings map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, out, 0o644)
-}
-
-func eventHasManagedHook(hooks map[string]any, event string) bool {
-	for _, entry := range toAnySlice(hooks[event]) {
-		entryMap, ok := entry.(map[string]any)
-		if !ok {
-			continue
-		}
-		for _, h := range toAnySlice(entryMap["hooks"]) {
-			if isManagedHook(h) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func isManagedHook(hook any) bool {
-	m, ok := hook.(map[string]any)
-	if !ok {
-		return false
-	}
-	cmd, _ := m["command"].(string)
-	return strings.Contains(cmd, hookCommandMarker)
-}
-
-// toAnySlice 把 JSON 解析出来的 hook 数组（可能是 []any 也可能是 []map[string]any）
-// 统一成 []any，便于增删与回写。
-func toAnySlice(v any) []any {
-	switch s := v.(type) {
-	case []any:
-		return s
-	case []map[string]any:
-		out := make([]any, 0, len(s))
-		for _, item := range s {
-			out = append(out, item)
-		}
-		return out
-	default:
-		return nil
-	}
+	// 用户配置文件:原子写 + 覆盖式 .bak 备份(issue #29)
+	return common.WriteFileAtomicWithBackup(path, out, 0o644)
 }

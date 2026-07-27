@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hellolib/agent-notify/internal/common"
 )
 
-func TestBuildHookSettings_RegistersAllCodexEvents(t *testing.T) {
+func TestBuildHookSettings_RegistersStopOnly(t *testing.T) {
 	got := BuildHookSettings("/tmp/agent-notify")
 
 	hooks, ok := got["hooks"].(map[string]any)
@@ -24,8 +26,8 @@ func TestBuildHookSettings_RegistersAllCodexEvents(t *testing.T) {
 		if !ok || len(entryHooks) != 1 {
 			t.Fatalf("%s command list missing or invalid", event)
 		}
-		if entryHooks[0]["command"] != "/tmp/agent-notify handle-codex-hook" {
-			t.Fatalf("%s command = %v, want /tmp/agent-notify handle-codex-hook", event, entryHooks[0]["command"])
+		if entryHooks[0]["command"] != `"/tmp/agent-notify" handle-codex-hook` {
+			t.Fatalf("%s command = %v, want quoted command", event, entryHooks[0]["command"])
 		}
 		if entryHooks[0]["type"] != "command" {
 			t.Fatalf("%s type = %v, want command", event, entryHooks[0]["type"])
@@ -138,7 +140,7 @@ func TestInstall_Idempotent(t *testing.T) {
 		for _, e := range entries {
 			entryMap := e.(map[string]any)
 			for _, h := range entryMap["hooks"].([]any) {
-				if isManagedHook(h) {
+				if common.IsManagedHook(h, hookCommandMarker) {
 					marked++
 				}
 			}

@@ -5,24 +5,25 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hellolib/agent-notify/internal/common"
 	"github.com/hellolib/agent-notify/internal/notify"
 )
 
 // payload 描述 Codex hooks 通过 stdin 投递的事件 JSON。
 // 字段与 Codex 官方 hook schema 对齐，未使用的字段也保留以便排查。
 type payload struct {
-	HookEventName        string         `json:"hook_event_name"`
-	SessionID            string         `json:"session_id"`
-	TranscriptPath       string         `json:"transcript_path"`
-	CWD                  string         `json:"cwd"`
-	Model                string         `json:"model"`
-	PermissionMode       string         `json:"permission_mode"`
-	TurnID               string         `json:"turn_id"`
-	ToolName             string         `json:"tool_name"`
-	ToolInput            map[string]any `json:"tool_input"`
-	StopHookActive       bool           `json:"stop_hook_active"`
-	LastAssistantMessage string         `json:"last_assistant_message"`
-	Message              string         `json:"message"`
+	HookEventName        string          `json:"hook_event_name"`
+	SessionID            string          `json:"session_id"`
+	TranscriptPath       string          `json:"transcript_path"`
+	CWD                  string          `json:"cwd"`
+	Model                string          `json:"model"`
+	PermissionMode       string          `json:"permission_mode"`
+	TurnID               string          `json:"turn_id"`
+	ToolName             string          `json:"tool_name"`
+	ToolInput            json.RawMessage `json:"tool_input"`
+	StopHookActive       json.RawMessage `json:"stop_hook_active"`
+	LastAssistantMessage string          `json:"last_assistant_message"`
+	Message              string          `json:"message"`
 }
 
 func ParseMessage(data []byte) (notify.Message, error) {
@@ -94,6 +95,7 @@ func ParseMessage(data []byte) (notify.Message, error) {
 		if body == "" {
 			body = fmt.Sprintf("工具: %s\n工具调用失败", fallbackToolName(p.ToolName))
 		}
+		body = common.TruncateRunes(body, 2_000)
 		return notify.Message{
 			Agent:          "codex",
 			Event:          "run_failed",
@@ -131,7 +133,8 @@ func fallbackToolName(name string) string {
 	return name
 }
 
-func formatToolInput(input map[string]any) string {
+func formatToolInput(raw json.RawMessage) string {
+	input := common.LenientObject(raw)
 	if len(input) == 0 {
 		return ""
 	}

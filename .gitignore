@@ -2,8 +2,10 @@
 .vscode/
 .idea/
 .worktrees/
+.claude/
+.agent/
 node_modules/
-docs/
+docs/superpowers
 dist/
 coverage/
 
@@ -11,3 +13,7 @@ coverage/
 .env.*
 
 bin/
+main
+agent-notify
+
+npx/README.md

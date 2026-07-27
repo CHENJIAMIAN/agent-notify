@@ -2,86 +2,50 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project Overview
+## What this is
 
-agent-notify is a notification tool for AI coding agents (Claude Code, OpenAI Codex, ZCode). It hooks into agent lifecycle events (permission requests, input needed, task completed/failed) and sends push notifications through multiple channels: Feishu/Lark, WeChat Work, DingTalk, Bark, and OS-native system notifications.
+Agent Notify hooks into lifecycle events of AI coding agents (Claude Code, Codex, ZCode, Grok) and pushes notifications to desktop and phone (system notifications, Feishu, WeChat Work, DingTalk, Bark, ntfy, Slack). Distributed as a Go binary via an npx launcher (`npx agent-notify`) that downloads the platform binary from GitHub Releases into `~/.agent-notify/`.
 
-## Common Commands
+## Commands
 
 ```bash
-make build          # Build binary to bin/agent-notify
-make test           # Run all Go tests (go test -v ./...)
-make test-coverage  # Generate coverage.html
-make lint           # golangci-lint (must be installed)
-make fmt            # gofmt -s -w .
-make vet            # go vet ./...
-make run            # go run ./cmd/agent-notify
-make install        # go install to GOPATH/bin
-make doctor         # Build + run diagnostics
-make build-all      # Cross-compile for all platforms (darwin/linux/windows x amd64/arm64)
-make release VERSION=vX.Y.Z  # Git tag + npm publish
+make build            # Build to bin/agent-notify (ldflags inject internal/cli.Version)
+make test             # go test -v ./...
+go test ./internal/notify -run TestName   # Run a single test
+make lint             # golangci-lint run ./...
+make fmt              # gofmt -s -w .
+make vet              # go vet ./...
+
+cd npx && npm test    # Node launcher tests (node --test)
+
+make release VERSION=v0.x.y   # tag + push (triggers GH Actions release) + npm publish
 ```
 
-Single test: `go test -v ./internal/notify/...` (or any package path)
-
-Version is injected via ldflags at build time into `internal/cli.Version`.
+The release workflow (`.github/workflows/release.yml`) builds a 6-target matrix on tag push and bundles the prebuilt helpers from `thirdparty/helper/` into the platform archives (macOS: terminal-notifier.app + mac-focus-helper; Windows: toast-focus-helper.exe).
 
 ## Architecture
 
-### Core Data Flow
+The binary has two personalities:
+1. **Interactive TUI** (`agent-notify` / `init`, `doctor`, `test`) — setup wizard that writes `~/.agent-notify/config.yaml` and installs hooks into each agent's config file.
+2. **Hook handlers** (`handle-claude-hook`, `handle-codex-hook`, `handle-zcode-hook`, `handle-grok-hook`) — invoked by the agents themselves; read a hook event JSON from stdin, normalize it, and fan out notifications. These run headless and must never block or prompt.
 
-1. **Hook trigger** — Agent invokes `agent-notify handle-claude-hook` or `handle-codex-hook` (configured in `~/.claude/settings.json` or `~/.codex/hooks.json`)
-2. **Event parsing** — `internal/claudehooks/` or `internal/codexhooks/` reads JSON from stdin, normalizes into `notify.Message`
-3. **Dispatch** — `internal/agenthooks/dispatch.go` loads config, builds enabled senders, applies deduplication
-4. **Send** — `internal/notify/dispatcher.go` iterates senders, each implementing the `Sender` interface
+Event flow: agent fires hook → `internal/cli/handler_*.go` → `internal/<agent>hooks/event.go` parses stdin JSON and maps agent-specific events to normalized events (`permission_required`, `input_required`, `run_completed`, `run_failed`, `session_start`) → `internal/agenthooks.Dispatch` → `internal/notify.Dispatcher.SendAll` fans out to enabled channel `Sender`s with dedupe.
 
-### Key Packages
+Key packages:
 
-- `cmd/agent-notify/` — Entry point
-- `internal/cli/` — Cobra CLI commands, interactive menu (survey), version info
-- `internal/config/` — YAML config at `~/.agent-notify/config.yaml`
-- `internal/notify/` — Sender implementations: feishu, wechatwork, dingtalk, bark, system (macOS/Linux/Windows)
-- `internal/state/` — Deduplication store (`state.json`) + append-only log
-- `internal/agentintegrations/` — `Integration` interface for Claude/Codex/ZCode (detect, install/uninstall hooks)
-- `internal/app/` — High-level services: setup wizard, notification tester, doctor diagnostics
-- `npx/` — Node.js launcher that downloads/caches the Go binary from GitHub Releases
+- `internal/cli` — cobra commands, setup wizard menus/prompts (uses survey/v2).
+- `internal/claudehooks`, `codexhooks`, `zcodehooks`, `grokhooks` — one package per agent, each with the same shape: `event.go` (stdin JSON → normalized `notify.Message`), `settings.go` (read/write hook registration in that agent's config file: `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.zcode/cli/config.json`, `~/.grok/hooks/agent-notify.json`), `handler.go` (glue). Adding an agent means adding a package with this shape plus entries in `internal/agentintegrations` and `internal/agenthooks/dispatch.go:buildSenders`.
+- `internal/agenthooks` — `Dispatch`: detects source app from inherited env, resolves workspace, handles the `session_start` side-effect event (focus-window capture, never notifies), builds senders from per-agent config, dedupes, sends.
+- `internal/notify` — one file per channel implementing `Sender`; `dispatcher.go` dedupes per (agent, session, event, content-hash, sender) via `internal/state`. System notifications are per-OS (`macos.go`, `linux.go`, `windows.go` + build-tagged variants).
+- `internal/config` — `~/.agent-notify/config.yaml` schema. New installs start with all agents/channels disabled until the wizard enables them.
+- `internal/state` — file-backed dedupe reservations, focus-window cache (keyed by session ID), append-only log.
+- `internal/linuxfocus`, `internal/winfocus`, `internal/notify/macos.go` — click-to-focus: clicking a system notification refocuses the originating terminal/IDE window. Linux uses X11/EWMH window IDs; macOS/Windows use bundled helper binaries and window snapshots captured at `session_start`. macOS precision is controlled by `AGENT_NOTIFY_FOCUS_PRECISION` (`app` default / `window`).
+- `internal/i18n` — TUI localization (zh-CN default, en-US); notification text formatting lives separately in `internal/notify/format.go` and is not affected by TUI locale.
+- `npx/` — Node launcher (CommonJS, no runtime deps beyond `tar`): version-checks and downloads the release binary, then execs it by absolute path. `npm run prepack` syncs the repo README into the package.
 
-### Key Interfaces
+## Conventions
 
-```go
-// internal/notify/ — all senders implement this
-type Sender interface {
-    Name() string
-    Send(ctx context.Context, msg Message) error
-}
-
-// internal/agentintegrations/ — Claude/Codex integrations implement this
-type Integration interface {
-    Name() string
-    DetectInstalled() bool
-    SettingsPath() string
-    Install() error
-    Uninstall() error
-    IsHookInstalled() bool
-}
-```
-
-### Supported Events
-
-`session_start`, `permission_required`, `input_required`, `run_completed`, `run_failed` — Claude Code supports all four standard events; Codex supports `permission_required` and `run_completed`; ZCode supports `session_start`, `permission_required`, `run_completed`, and `run_failed` (no `input_required` — ZCode has no `Notification` event).
-
-ZCode integration notes: config lives at `~/.zcode/cli/config.json`, hooks are nested under `hooks.events.<Event>` (not `hooks.<Event>` like Claude Code) and require `hooks.enabled: true`. The ZCode hook schema is strict — an unrecognized event name silently invalidates the whole config. stdin payload uses both `hook_event_name` (snake_case) and `hookEventName` (camelCase); the parser accepts either.
-
-### Configuration & State
-
-- Config: `~/.agent-notify/config.yaml` — per-agent event lists, per-channel webhook/enable settings
-- State: `~/.agent-notify/state.json` — dedup timestamps
-- Logs: `~/.agent-notify/agent-notify.log` — append-only
-
-## Release
-
-Push a `v*` tag to trigger the GitHub Actions release workflow, which cross-compiles for 6 platform/arch combos, UPX-compresses (except macOS arm64 and Windows arm64), and creates a GitHub Release. `make release VERSION=vX.Y.Z` handles tagging and npm publish.
-
-## NPX Launcher
-
-The `npx/` directory is a separate Node.js (>=18) package. It auto-downloads the correct Go binary from GitHub Releases, caches at `~/.agent-notify/agent-notify`, and auto-updates when the npm version is newer. Tests: `cd npx && npm test`.
+- Code comments are predominantly Chinese; match the surrounding file's style.
+- ZCode's hook schema is strict — an unknown event name silently drops the entire hooks config, so be careful editing `internal/zcodehooks/settings.go`.
+- Hook handlers log failures to the state log file and return nil rather than erroring loudly (an agent's hook must not break the agent).
+- `docs/` is gitignored (local design archives) — don't reference it from committed code or docs.

@@ -2,11 +2,11 @@
 
 # Agent Notify
 
-<p align="center"><b>别再盯着 AI Agent 跑了</b><br/>Claude Code 需要你、或跑完时,手机立刻叮一声。</p>
+<p align="center"><b>在 Agent 需要你时通知你</b>
 
 [![Go Version](https://img.shields.io/badge/Go-%3E%3D1.25-blue.svg)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/hellolib/agent-notify.svg)](https://github.com/hellolib/agent-notify/releases)
+[![Release](https://img.shields.io/github/v/release/CHENJIAMIAN/agent-notify.svg)](https://github.com/CHENJIAMIAN/agent-notify/releases)
 
 <p align="center"><a href="README.md">English</a> | <b>简体中文</b></p>
 
@@ -14,7 +14,18 @@
 
 ## 项目简介
 
-一个面向 AI Agent 的通知配置工具。支持将 Claude Code、Codex、ZCode (Z.ai) 等 Agent 的事件通知推送到飞书、企业微信、钉钉、Bark、ntfy 和系统通知。
+一个面向 AI Agent 的通知配置工具。支持将 Claude Code、Codex、ZCode (Z.ai)、Grok 等 Agent 的事件通知推送到飞书、企业微信、钉钉、Bark、ntfy 和系统通知。
+
+<p align="center">
+  <img src="assist/demo.gif" alt="Agent Notify 演示" width="700">
+</p>
+
+## 快速开始
+
+```bash
+npx agent-notify
+```
+
 
 ## 功能特性
 ### 支持的通知渠道
@@ -32,19 +43,20 @@
 
 ### 支持的事件
 
-| 事件 | 说明 | Claude Code | Codex | ZCode |
-|------|------|:---:|:---:|:---:|
-| `session_start` | Agent 新会话开始 | — | — | ✅ |
-| `permission_required` | Agent 需要授权（如执行命令） | ✅ | ✅ | ✅ |
-| `input_required` | Agent 等待用户输入 | ✅ | — | — |
-| `run_completed` | 任务执行完成 | ✅ | ✅ | ✅ |
-| `run_failed` | 任务执行失败 | ✅ | — | ✅ |
+| 事件 | 说明 | Claude Code | Codex | ZCode | Grok |
+|------|------|:---:|:---:|:---:|:----:|
+| `permission_required` | Agent 需要授权（如执行命令） | ✅ | — | ✅ |  ✅  |
+| `input_required` | Agent 等待用户输入 | ✅ | — | — |  ✅  |
+| `run_completed` | 任务执行完成 | ✅ | ✅ | ✅ |  ✅  |
+| `run_failed` | 任务执行失败 | ✅ | — | ✅ |  ✅  |
 
 说明：
 
-- Claude Code 通过 `~/.claude/settings.json` 的 hooks 订阅四个事件（`PermissionRequest`、`Notification`、`Stop`、`PostToolUseFailure`）。
-- Codex 通过 `~/.codex/hooks.json` 订阅 `PermissionRequest` 与 `Stop`，分别映射到 `permission_required` 与 `run_completed`。`input_required` 与 `run_failed` Codex 目前没有对应 hook，因此暂不支持。
-- ZCode 通过 `~/.zcode/cli/config.json` 订阅 `SessionStart`、`PermissionRequest`、`PostToolUseFailure` 和 `Stop`，分别映射到 `session_start`、`permission_required`、`run_failed` 和 `run_completed`。ZCode 没有 `Notification` 事件（因此不支持 `input_required`），且其 hook 配置格式较为严格——无法识别的事件名称会导致整个 hooks 配置被静默丢弃。
+- Claude Code 通过 `~/.claude/settings.json` 的 hooks 订阅：`PermissionRequest`、`Notification`、`Stop`、`PostToolUseFailure`、`SessionStart`。
+- 此 fork 中 Codex 通过 `~/.codex/hooks.json` 仅订阅 `Stop`，映射为 `run_completed`，刻意避免工具执行中途和授权阶段的噪音通知。
+- ZCode 通过 `~/.zcode/cli/config.json` 订阅 `SessionStart`、`PermissionRequest`、`PostToolUseFailure`、`Stop`，映射到 `permission_required`、`run_failed`、`run_completed`。ZCode 没有 `Notification` 事件（因此不支持 `input_required`），且其 hook 配置格式较为严格——无法识别的事件名称会导致整个 hooks 配置被静默丢弃。
+- Grok 通过 `~/.grok/hooks/agent-notify.json` 订阅 `SessionStart`、`Notification`、`Stop`、`StopFailure`、`PostToolUseFailure`。Grok 没有独立的 `PermissionRequest` 事件，带 permission/approval 语义的 `Notification` 会映射为 `permission_required`（表中 *）；其它通知映射为 `input_required`。`StopFailure` / `PostToolUseFailure` 映射为 `run_failed`。
+- **`SessionStart` 不产生任何通知。** 它在所有 agent 上被订阅，仅用于在会话启动时捕获终端窗口，为 Linux 的窗口级点击聚焦提供支持（见下方「点击聚焦」一节）；在 macOS/Windows 上该 hook 为空操作。
 
 ### 支持的平台
 
@@ -52,9 +64,21 @@
 |:---:|:---:|:---:|
 | macOS | amd64 / arm64 | ✅ |
 | Linux | amd64 / arm64 | ✅ |
-| Windows | amd64 | ✅ |
+| Windows | amd64 / arm64 | ✅ |
 
-## 快速开始
+### 点击聚焦（Click-to-Focus）
+
+系统通知可点击——点击后会跳回运行 agent 的终端 / 窗口。各平台行为不同：
+
+- **macOS** — 默认应用级（激活 agent 所在的终端/IDE 应用）。若要窗口级（多窗口时也精确跳回那一个），在登录 shell 环境（如 `~/.zshrc`）里设置 `AGENT_NOTIFY_FOCUS_PRECISION=window`；这会用到内置 helper 并需要「辅助功能」权限。不设置则保持应用级。
+- **Linux（X11）** — 窗口级。在会话启动时（通过 `SessionStart` hook）捕获精确的终端窗口，点击时跳回，因此能区分单进程多窗口终端（deepin-terminal、GNOME Terminal 等）的兄弟窗口。原生 Wayland 窗口无法定位。
+- **Windows** — 通过内置 helper 跳回终端窗口。
+
+> **`AGENT_NOTIFY_FOCUS_PRECISION`** 接受 `window`（窗口级）或 `app`（应用级，默认值）。取值不区分大小写、会去除首尾空白；未设置或无法识别的值都回退为 `app`。该变量**仅对 macOS 生效**——Linux 始终是窗口级，Windows 用自己的 helper。
+
+系统渠道默认开启点击聚焦；目标应用/窗口会从 hook 的环境变量与进程树自动识别。
+
+## 安装说明
 
 ```bash
 npx agent-notify
@@ -67,18 +91,33 @@ npx agent-notify
 
 之后每次运行都会检查本地二进制版本：不存在则自动下载，版本落后则自动更新，否则直接运行。launcher 不会持久修改 PATH，始终用绝对路径执行。
 
-> **注意**: Codex 通过 `~/.codex/hooks.json` 接入官方 hooks 系统，目前仅订阅 `PermissionRequest`、`Stop` 两个事件。首次安装后请在 codex 内运行 `/hooks` 完成 trust 审核。
+> **注意**: Codex 通过 `~/.codex/hooks.json` 接入官方 hooks 系统，目前订阅 `Stop` 事件。首次安装后请在 codex 内运行 `/hooks` 完成 trust 审核。
+>
+> **Grok**: 写入 `~/.grok/hooks/agent-notify.json`。全局 hooks 始终可信；项目级 hooks（`.grok/hooks/`）需在仓库内运行 `/hooks-trust` 或使用 `--trust`。安装后可在 Grok 中运行 `/hooks`（或 `Ctrl+L`）确认已加载。
 
 
 ## 配置说明
 
 > agent-notify 不需要手动处理配置文件，该章节仅是为了说明配置相关信息。
 
-agent-notify 自身配置位于 `~/.agent-notify/config.yaml`。Agent 集成配置位置：
+agent-notify 自身配置位于 `~/.agent-notify/config.yaml`。**新安装默认关闭所有 Agent 与通知渠道**——需运行一次 `npx agent-notify`（配置向导）启用你需要的 Agent 与渠道。这样可避免只配置了一个 Agent 后，在「查看配置 / 诊断」里把未配置的 Agent 显示为已就绪。已有配置文件不受影响。
+
+Agent 集成配置位置：
 
 - Claude Code: `~/.claude/settings.json`（写入 hooks → 命令 `agent-notify handle-claude-hook`）
 - Codex: `~/.codex/hooks.json`（写入 hooks → 命令 `agent-notify handle-codex-hook`，需在 codex 内运行 `/hooks` 完成 trust）
 - ZCode: `~/.zcode/cli/config.json`（写入 `hooks.events.<Event>` + `hooks.enabled` → 命令 `agent-notify handle-zcode-hook`；重启 ZCode 使配置生效）
+- Grok: `~/.grok/hooks/agent-notify.json`（写入 hooks → 命令 `agent-notify handle-grok-hook`；项目 scope 为 `.grok/hooks/agent-notify.json`）
+
+### Codex 飞书使用率心跳
+
+此 fork 新增 `usage-heartbeat` 命令，用于 Codex + 飞书场景。将它交给操作系统定时任务执行（例如每分钟一次）：只有在最近 30 分钟没有成功发送 Codex 飞书消息时，才会发出一条使用率消息，并注明上一条消息的发送时间。
+
+```bash
+agent-notify usage-heartbeat --dry-run
+```
+
+成功发出的使用率消息会被记录为最新发送时间，因此高频检查不会造成重复推送。该命令要求已启用 Codex 通知和飞书渠道。
 
 ### 企业微信机器人绑定小技巧
 
@@ -88,14 +127,6 @@ agent-notify 自身配置位于 `~/.agent-notify/config.yaml`。Agent 集成配�
 4. **绑定配置**：运行 `npx agent-notify`，在配置向导中选择启用企业微信渠道，粘贴 Webhook URL 即可；
 > 旧版企业微信添加机器人步骤：「群设置」->「群机器人」->「添加机器人」-> 「新建机器人」，命名并保存
 
-### Bark 配置说明
-
-1. **复制 Bark URL**：在 Bark App 内复制测试 URL，例如 `https://api.day.app/<key>/这里改成你自己的推送内容`；
-2. **绑定配置**：运行 `npx agent-notify`，进入「消息渠道配置」->「初始化 Bark」，粘贴 Bark URL 即可；
-3. **Codex 任务完成通知**：在配置文件 `~/.agent-notify/config.yaml` 中保留 Codex 的 `run_completed` 事件，并启用 `notify.codex.channels.bark`。
-
-Bark URL 会作为本地配置保存，发送时使用 Bark 的 POST JSON 参数 `title` 和 `body`。
-
 ## 工作流程
 
 <p align="center">
@@ -104,19 +135,15 @@ Bark URL 会作为本地配置保存，发送时使用 Bark 的 POST JSON 参数
 
 ## 效果图
 
-| |                                                              |
-|:---:|:------------------------------------------------------------:|
-| <img src="assist/launch-setting.png" alt="软件配置" width="75%"> |  <img src="assist/feishu-bind.png" alt="飞书绑定" width="75%">   |
-| **软件配置** |                           **飞书绑定**                           |
-| <img src="assist/feishu-notify-phone.png" alt="飞书通知" width="50%"> | <img src="assist/wecom-notify.jpg" alt="企业微信通知" width="55%"> |
-| **飞书通知** |                          **企业微信通知**                          |
-| ![系统通知](assist/system-notify.png) |                                                              |
-| **系统通知** |                                                              |
+| | |
+|:---:|:---:|
+| <img src="assist/launch-setting.png" alt="软件配置" width="75%"> | <img src="assist/feishu-bind.png" alt="飞书绑定" width="75%"> |
+| **软件配置** | **飞书绑定** |
+| <img src="assist/feishu-notify-phone.png" alt="飞书通知" width="55%"> | <img src="assist/wecom-notify.jpg" alt="企业微信通知" width="55%"> |
+| **飞书通知** | **企业微信通知** |
+| <img src="assist/system-notify.png" alt="系统通知" width="55%"> | |
+| **系统通知** | |
 
-## Friendship Link
+## 致谢
 
-Thanks for the support and feedback from the friends at [LINUX DO](https://linux.do/).
-
-## ❤️ 赞助
-
-感谢 **[DDS（呆呆兽）](https://www.ddshub.cc/register?aff=E7N6PDYWW4N5)** 赞助本项目！呆呆兽是一家专注 Claude 和 CodeX 的可靠高效 API 中转站，为个人和企业用户提供极具性价比的国内 Claude / CodeX API 直连加速服务。支持 Claude Haiku / Opus / Sonnet 等满血模型。企业客户更可享受定制化分组和技术支持服务。
+感谢 [LINUX DO](https://linux.do/) 社区朋友们的支持与反馈。

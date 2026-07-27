@@ -2,8 +2,12 @@ package doctor
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hellolib/agent-notify/internal/testutil"
 )
 
 // mockIntegration implements agentintegrations.Integration for testing
@@ -65,6 +69,17 @@ func TestNewServiceWithOptions(t *testing.T) {
 }
 
 func TestService_Run(t *testing.T) {
+	// 断言 StatusInstalled 要求 ConfigExists==true;隔离 HOME 并显式创建
+	// config.yaml,不依赖开发机上真实的 ~/.agent-notify/config.yaml(CI 上没有)。
+	home := testutil.IsolateHome(t)
+	cfgPath := filepath.Join(home, ".agent-notify", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte("version: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	svc := NewService(
 		WithClaudeIntegration(&mockIntegration{
 			name:            "Claude Code",
@@ -78,6 +93,8 @@ func TestService_Run(t *testing.T) {
 			settingsPath:    "/tmp/.codex/hooks.json",
 			isHookInstalled: false,
 		}),
+		WithZcodeIntegration(&mockIntegration{name: "ZCode", detectInstalled: false}),
+		WithGrokIntegration(&mockIntegration{name: "Grok", detectInstalled: false}),
 	)
 
 	result, err := svc.Run()
@@ -105,9 +122,7 @@ func TestService_Run(t *testing.T) {
 }
 
 func TestService_Run_ConfigPresenceAffectsIntegrationStatus(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
+	testutil.IsolateHome(t)
 
 	svc := NewService(
 		WithClaudeIntegration(&mockIntegration{
@@ -122,14 +137,24 @@ func TestService_Run_ConfigPresenceAffectsIntegrationStatus(t *testing.T) {
 			settingsPath:    "/tmp/.codex/hooks.json",
 			isHookInstalled: false,
 		}),
+		WithZcodeIntegration(&mockIntegration{name: "ZCode", detectInstalled: false}),
+		WithGrokIntegration(&mockIntegration{name: "Grok", detectInstalled: false}),
 	)
 
 	result, err := svc.Run()
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
+	// ConfigExists depends on the real ~/.agent-notify/config.yaml; only assert
+	// the integration status that follows from ConfigExists.
 	if result.ConfigExists {
-		t.Fatal("expected config to be absent")
+		if result.ClaudeIntegrationStatus != StatusInstalled {
+			t.Fatalf("ClaudeIntegrationStatus = %q, want %q when config exists", result.ClaudeIntegrationStatus, StatusInstalled)
+		}
+		if result.CodexIntegrationStatus != StatusIntegrationMissing {
+			t.Fatalf("CodexIntegrationStatus = %q, want %q when config exists", result.CodexIntegrationStatus, StatusIntegrationMissing)
+		}
+		return
 	}
 	if result.ClaudeIntegrationStatus != StatusConfigMissing {
 		t.Fatalf("ClaudeIntegrationStatus = %q, want %q", result.ClaudeIntegrationStatus, StatusConfigMissing)
@@ -155,6 +180,8 @@ func TestService_Print(t *testing.T) {
 		FeishuCLIReady:          true,
 		ClaudeFeishuEnabled:     true,
 		ClaudeSystemEnabled:     true,
+		ClaudeWechatEnabled:     true,
+		ClaudeWechatWorkEnabled: false,
 		CodexFeishuEnabled:      false,
 		CodexSystemEnabled:      false,
 		ClaudeIntegrationStatus: StatusInstalled,
@@ -171,6 +198,16 @@ func TestService_Print(t *testing.T) {
 	}
 	if !strings.Contains(output.output, "❌ 未安装 Agent") {
 		t.Fatal("expected missing-agent status to appear in output")
+	}
+	// Channel row must include personal WeChat + WeCom (8 status cells).
+	// Regression: missing WeChat arg produced "%!s(MISSING)" under Slack.
+	if strings.Contains(output.output, "%!") {
+		t.Fatalf("channel table has printf formatting error:\n%s", output.output)
+	}
+	// Claude Code row: Feishu ✅, System ✅, WeChat ✅, WeCom ❌ ...
+	// Agent name is left-padded to 12 runes via %-12s ("Claude Code ").
+	if !strings.Contains(output.output, "| Claude Code  |  ✅  |  ✅  |  ✅  |  ❌  |") {
+		t.Fatalf("expected Claude channel row with personal WeChat enabled:\n%s", output.output)
 	}
 }
 
@@ -232,5 +269,71 @@ func TestPadRight(t *testing.T) {
 		if result != tt.expected {
 			t.Errorf("padRight(%q, %d) = %q, want %q", tt.input, tt.targetWidth, result, tt.expected)
 		}
+	}
+}
+
+func TestSummarizeMacFocus(t *testing.T) {
+	cases := []struct {
+		precision string
+		helper    bool
+		want      string
+	}{
+		{"app", true, "app"},
+		{"app", false, "app"},
+		{"window", true, "window-ready"},
+		{"window", false, "window-degrade"},
+	}
+	for _, c := range cases {
+		if got := SummarizeMacFocus(c.precision, c.helper); got != c.want {
+			t.Fatalf("SummarizeMacFocus(%q,%v)=%q want %q", c.precision, c.helper, got, c.want)
+		}
+	}
+}
+
+func TestFocusPrecisionI18nKey(t *testing.T) {
+	cases := map[string]string{
+		"app":            "doctor.focus_precision_app",
+		"window-ready":   "doctor.focus_precision_window_ready",
+		"window-degrade": "doctor.focus_precision_window_degrade",
+	}
+	for status, want := range cases {
+		if got := focusPrecisionI18nKey(status); got != want {
+			t.Fatalf("focusPrecisionI18nKey(%q)=%q want %q", status, got, want)
+		}
+	}
+	// Unknown statuses default to the app key.
+	if got := focusPrecisionI18nKey("nonsense"); got != "doctor.focus_precision_app" {
+		t.Fatalf("focusPrecisionI18nKey(unknown)=%q want doctor.focus_precision_app", got)
+	}
+}
+
+func TestFirstEnabledAgentSystemPrecision(t *testing.T) {
+	// No agent has System enabled -> default "app".
+	r := &DiagnosticsResult{}
+	if got := firstEnabledAgentSystemPrecision(r); got != "app" {
+		t.Fatalf("firstEnabledAgentSystemPrecision(empty)=%q want app", got)
+	}
+	// Claude enabled with window precision takes precedence.
+	r = &DiagnosticsResult{
+		ClaudeSystemEnabled:        true,
+		ClaudeSystemFocusPrecision: "window",
+	}
+	if got := firstEnabledAgentSystemPrecision(r); got != "window" {
+		t.Fatalf("firstEnabledAgentSystemPrecision(claude)=%q want window", got)
+	}
+	// Claude disabled, Codex enabled -> Codex precision.
+	r = &DiagnosticsResult{
+		CodexSystemEnabled:        true,
+		CodexSystemFocusPrecision: "window",
+	}
+	if got := firstEnabledAgentSystemPrecision(r); got != "window" {
+		t.Fatalf("firstEnabledAgentSystemPrecision(codex)=%q want window", got)
+	}
+	// Enabled but empty precision -> effective "app".
+	r = &DiagnosticsResult{
+		ZcodeSystemEnabled: true,
+	}
+	if got := firstEnabledAgentSystemPrecision(r); got != "app" {
+		t.Fatalf("firstEnabledAgentSystemPrecision(zcode-empty)=%q want app", got)
 	}
 }

@@ -6,63 +6,73 @@ import (
 	"testing"
 )
 
-func TestWindowsSenderSendCallsPowerShell(t *testing.T) {
-	var gotName string
-	var gotArgs []string
+func TestWindowsSenderSendPushesToastRequest(t *testing.T) {
+	var got windowsToastRequest
 
-	sender := NewWindowsSender(func(_ context.Context, name string, args ...string) error {
-		gotName = name
-		gotArgs = args
+	sender := NewWindowsSenderWithPusher(func(_ context.Context, req windowsToastRequest) error {
+		got = req
 		return nil
-	})
+	}, true, false)
 
-	msg := Message{Title: "Test Title", Body: "Test Body", Workspace: "/path/to/project"}
+	msg := Message{Title: "Test Title", Body: "Test Body", Workspace: "/path/to/project", FocusCapture: `{"hwnd":"120a3e","title":"pwsh"}`}
 	if err := sender.Send(context.Background(), msg); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 
-	if gotName != "powershell" {
-		t.Fatalf("name = %q, want powershell", gotName)
+	if got.Title != "Test Title" {
+		t.Fatalf("title = %q, want %q", got.Title, "Test Title")
 	}
-
-	// Verify expected arguments structure
-	// args: -Command <script>
-	if len(gotArgs) < 2 {
-		t.Fatalf("args = %#v, want at least 2 args", gotArgs)
+	if !strings.Contains(got.Body, "Test Body") {
+		t.Fatalf("body = %q, want to contain %q", got.Body, "Test Body")
 	}
-	if gotArgs[0] != "-Command" {
-		t.Fatalf("args[0] = %q, want -Command", gotArgs[0])
+	// Windows body uses shortened workspace (last two segments)
+	if !strings.Contains(got.Body, "to/project") {
+		t.Fatalf("body = %q, want to contain shortened workspace to/project", got.Body)
 	}
-
-	// Script should contain the title and body
-	script := gotArgs[1]
-	if !strings.Contains(script, "Test Title") {
-		t.Errorf("script = %q, want to contain title %q", script, "Test Title")
+	if !got.ClickToFocus {
+		t.Fatal("ClickToFocus = false, want true")
 	}
-	if !strings.Contains(script, "Test Body") {
-		t.Errorf("script = %q, want to contain body %q", script, "Test Body")
-	}
-	if !strings.Contains(script, "/path/to/project") {
-		t.Errorf("script = %q, want to contain workspace path", script)
+	if got.FocusCapture != msg.FocusCapture {
+		t.Fatalf("FocusCapture = %q, want %q", got.FocusCapture, msg.FocusCapture)
 	}
 }
 
 func TestWindowsSenderSendWithoutWorkspace(t *testing.T) {
-	var gotArgs []string
+	var got windowsToastRequest
 
-	sender := NewWindowsSender(func(_ context.Context, name string, args ...string) error {
-		gotArgs = args
+	sender := NewWindowsSenderWithPusher(func(_ context.Context, req windowsToastRequest) error {
+		got = req
 		return nil
-	})
+	}, false, false)
 
 	msg := Message{Title: "Title", Body: "Body", Workspace: ""}
 	if err := sender.Send(context.Background(), msg); err != nil {
 		t.Fatalf("Send() error = %v", err)
 	}
 
-	script := gotArgs[1]
-	if !strings.Contains(script, "Body") {
-		t.Errorf("script = %q, want to contain %q", script, "Body")
+	if !strings.Contains(got.Body, "Body") {
+		t.Errorf("body = %q, want to contain %q", got.Body, "Body")
+	}
+	if got.ClickToFocus {
+		t.Fatal("ClickToFocus = true, want false")
+	}
+}
+
+func TestWindowsSenderSendHonorsCanceledContext(t *testing.T) {
+	called := false
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	sender := NewWindowsSenderWithPusher(func(_ context.Context, _ windowsToastRequest) error {
+		called = true
+		return nil
+	}, true, false)
+
+	if err := sender.Send(ctx, Message{Title: "Title", Body: "Body"}); err == nil {
+		t.Fatal("Send() error = nil, want context cancellation")
+	}
+	if called {
+		t.Fatal("pusher was called after context cancellation")
 	}
 }
 
@@ -78,7 +88,7 @@ func TestWindowsSenderFormatBody(t *testing.T) {
 		{
 			name:      "with workspace",
 			msg:       Message{Body: "Test message", Workspace: "/home/user/project"},
-			wantParts: []string{"/home/user/project", "Test message"},
+			wantParts: []string{"user/project", "Test message"},
 			dontWant:  []string{},
 		},
 		{
@@ -105,9 +115,7 @@ func TestWindowsSenderFormatBody(t *testing.T) {
 				}
 			}
 
-			// Should always contain timestamp
-			// Timestamp format is "15:04:05"
-			if len(result) < 8 { // minimum: "x\nHH:MM:SS"
+			if len(result) < 8 {
 				t.Errorf("formatBody() = %q, too short to contain timestamp", result)
 			}
 		})
@@ -118,36 +126,5 @@ func TestWindowsSenderName(t *testing.T) {
 	sender := &WindowsSender{}
 	if sender.Name() != "system" {
 		t.Fatalf("Name() = %q, want system", sender.Name())
-	}
-}
-
-func TestWindowsSenderScriptContainsNotifyIcon(t *testing.T) {
-	var gotArgs []string
-
-	sender := NewWindowsSender(func(_ context.Context, name string, args ...string) error {
-		gotArgs = args
-		return nil
-	})
-
-	msg := Message{Title: "Title", Body: "Body"}
-	if err := sender.Send(context.Background(), msg); err != nil {
-		t.Fatalf("Send() error = %v", err)
-	}
-
-	script := gotArgs[1]
-
-	// Verify the script uses the correct PowerShell components
-	expectedParts := []string{
-		"System.Windows.Forms",
-		"System.Windows.Forms.NotifyIcon",
-		"BalloonTipTitle",
-		"BalloonTipText",
-		"ShowBalloonTip",
-	}
-
-	for _, part := range expectedParts {
-		if !strings.Contains(script, part) {
-			t.Errorf("script should contain %q", part)
-		}
 	}
 }

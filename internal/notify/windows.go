@@ -2,46 +2,65 @@ package notify
 
 import (
 	"context"
-	"fmt"
+	"strings"
 	"time"
 )
 
-type WindowsSender struct {
-	run Runner
+type windowsToastRequest struct {
+	Title        string
+	Body         string
+	ClickToFocus bool
+	FocusDebug   bool
+	LogPath      string
+	// FocusCapture 是 SessionStart 缓存的窗口快照 JSON（winfocus {"hwnd","title"}）；
+	// 命中且复核通过时用它拼 anfocus:，否则退回进程树兜底。macOS / Windows 发送端分别
+	// 消费自己的快照格式。
+	FocusCapture string
 }
 
-func NewWindowsSender(run Runner) *WindowsSender {
-	return &WindowsSender{run: run}
+type windowsToastFunc func(ctx context.Context, req windowsToastRequest) error
+
+type WindowsSender struct {
+	push         windowsToastFunc
+	clickToFocus bool
+	focusDebug   bool
+}
+
+func NewWindowsSender(_ Runner, clickToFocus, focusDebug bool) *WindowsSender {
+	return &WindowsSender{push: defaultWindowsToastPush, clickToFocus: clickToFocus, focusDebug: focusDebug}
+}
+
+func NewWindowsSenderWithPusher(push windowsToastFunc, clickToFocus, focusDebug bool) *WindowsSender {
+	return &WindowsSender{push: push, clickToFocus: clickToFocus, focusDebug: focusDebug}
 }
 
 func (s *WindowsSender) Name() string { return "system" }
 
 func (s *WindowsSender) Send(ctx context.Context, msg Message) error {
-	// Use PowerShell with Windows Toast notification
-	// We use a simple approach with Windows.Forms.NotifyIcon
-
-	formattedBody := s.formatBody(msg)
-
-	// PowerShell script to show toast notification
-	// Using System.Windows.Forms.NotifyIcon for balloon tip notifications
-	psScript := fmt.Sprintf(`
-Add-Type -AssemblyName System.Windows.Forms
-$notification = New-Object System.Windows.Forms.NotifyIcon
-$notification.Icon = [System.Drawing.SystemIcons]::Information
-$notification.BalloonTipIcon = [System.Windows.Forms.ToolTipIcon]::Info
-$notification.BalloonTipTitle = %q
-$notification.BalloonTipText = %q
-$notification.Visible = $true
-$notification.ShowBalloonTip(5000)
-`, msg.Title, formattedBody)
-
-	return s.run(ctx, "powershell", "-Command", psScript)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.push(ctx, windowsToastRequest{
+		Title:        msg.Title,
+		Body:         s.formatBody(msg),
+		ClickToFocus: s.clickToFocus,
+		FocusDebug:   s.focusDebug,
+		LogPath:      focusHelperLogPath(s.focusDebug),
+		FocusCapture: msg.FocusCapture,
+	})
 }
 
 func (s *WindowsSender) formatBody(msg Message) string {
 	timestamp := time.Now().Format("15:04:05")
+	parts := make([]string, 0, 3)
+	// Prefer a shortened path (last two segments) so CJK project folders remain
+	// readable and long drive paths do not dominate the toast body.
 	if msg.Workspace != "" {
-		return fmt.Sprintf("%s\n%s\n%s", msg.Workspace, msg.Body, timestamp)
+		parts = append(parts, shortenWorkspace(msg.Workspace))
 	}
-	return fmt.Sprintf("%s\n%s", msg.Body, timestamp)
+	if msg.Body != "" {
+		parts = append(parts, msg.Body)
+	}
+	parts = append(parts, timestamp)
+	return strings.Join(parts, "\n")
 }

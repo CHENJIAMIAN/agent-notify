@@ -7,6 +7,27 @@ import (
 	"github.com/hellolib/agent-notify/internal/notify"
 )
 
+func TestApplyFocusCacheRoutesByPlatform(t *testing.T) {
+	cases := []struct {
+		goos        string
+		wantWindow  string
+		wantCapture string
+	}{
+		{"linux", "123", ""},
+		{"darwin", "", "123"},
+		{"windows", "", "123"},
+		{"freebsd", "", ""},
+	}
+	for _, c := range cases {
+		msg := notify.Message{}
+		applyFocusCache(&msg, c.goos, "123")
+		if msg.FocusWindowID != c.wantWindow || msg.FocusCapture != c.wantCapture {
+			t.Fatalf("%s: got FocusWindowID=%q FocusCapture=%q, want %q/%q",
+				c.goos, msg.FocusWindowID, msg.FocusCapture, c.wantWindow, c.wantCapture)
+		}
+	}
+}
+
 func TestBuildSendersUsesClaudeCodeConfigByDefault(t *testing.T) {
 	cfg := config.Default()
 	cfg.Notify.ClaudeCode.Channels.System.Enabled = true
@@ -71,6 +92,24 @@ func TestBuildSendersSendsSubscribedCodexEvent(t *testing.T) {
 
 	if len(senders) != 2 {
 		t.Fatalf("len(senders) = %d, want 2", len(senders))
+	}
+}
+
+func TestBuildSendersUsesGrokConfigForGrokMessages(t *testing.T) {
+	cfg := config.Default()
+	cfg.Notify.ClaudeCode.Channels.System.Enabled = true
+	cfg.Notify.ClaudeCode.Events = []string{"run_completed"}
+	cfg.Notify.Grok.Channels.System.Enabled = true
+	cfg.Notify.Grok.Channels.Feishu.Enabled = false
+	cfg.Notify.Grok.Events = []string{"run_completed"}
+
+	senders := buildSenders(cfg, notify.Message{Agent: "grok", Event: "run_completed"})
+
+	if len(senders) != 1 {
+		t.Fatalf("len(senders) = %d, want 1", len(senders))
+	}
+	if senders[0].Name() != "system" {
+		t.Fatalf("senders[0] = %q, want system", senders[0].Name())
 	}
 }
 

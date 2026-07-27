@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -17,14 +18,25 @@ func TestDefaultConfigUsesAgentScopedNotifyConfig(t *testing.T) {
 	if cfg.Version != 1 {
 		t.Fatalf("Version = %d, want 1", cfg.Version)
 	}
-	if !cfg.Agent.ClaudeCode.Enabled {
-		t.Fatal("Claude Code should be enabled by default")
+	// No agent or channel is pre-enabled: first-time view config stays clean
+	// until the user explicitly configures an agent / channel.
+	if cfg.Agent.ClaudeCode.Enabled {
+		t.Fatal("Claude Code should be disabled by default until setup")
 	}
 	if cfg.Agent.Codex.Enabled {
 		t.Fatal("Codex should be disabled by default")
 	}
-	if !cfg.Notify.ClaudeCode.Channels.System.Enabled {
-		t.Fatal("Claude Code system notification should be enabled by default")
+	if cfg.Agent.Grok.Enabled {
+		t.Fatal("Grok should be disabled by default")
+	}
+	if cfg.Notify.ClaudeCode.Channels.System.Enabled {
+		t.Fatal("Claude Code system notification should be disabled by default")
+	}
+	if cfg.Notify.ZCode.Channels.System.Enabled {
+		t.Fatal("ZCode system notification should be disabled by default")
+	}
+	if cfg.Notify.Grok.Channels.System.Enabled {
+		t.Fatal("Grok system notification should be disabled by default")
 	}
 	if !reflect.DeepEqual(cfg.Notify.ClaudeCode.Events, allEvents) {
 		t.Fatalf("Claude Code events = %#v, want %#v", cfg.Notify.ClaudeCode.Events, allEvents)
@@ -46,6 +58,54 @@ func TestDefaultConfigUsesAgentScopedNotifyConfig(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Notify.Codex.Events, codexEvents) {
 		t.Fatalf("Codex events = %#v, want %#v", cfg.Notify.Codex.Events, codexEvents)
+	}
+}
+
+func TestSaveUsesOwnerOnlyPermissions(t *testing.T) {
+	// Windows 无 POSIX 权限位:os.Stat 对可写文件恒返回 0666,Chmod 只能切换
+	// 只读位,0600/0700 断言在 Windows 上永远不成立(issue #20 的权限收紧
+	// 本身就只对 Unix 有意义)。
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not applicable on Windows")
+	}
+	dir := t.TempDir()
+	// Parent is a temp dir (usually 0700); Save still creates config dir if needed.
+	cfgDir := filepath.Join(dir, ".agent-notify")
+	path := filepath.Join(cfgDir, "config.yaml")
+
+	if err := Save(path, Default()); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat(config) error = %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("config mode = %04o, want 0600", perm)
+	}
+
+	dirInfo, err := os.Stat(cfgDir)
+	if err != nil {
+		t.Fatalf("Stat(dir) error = %v", err)
+	}
+	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("config dir mode = %04o, want 0700", perm)
+	}
+
+	// Existing world-readable file must be tightened on re-save.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatalf("Chmod(0644) error = %v", err)
+	}
+	if err := Save(path, Default()); err != nil {
+		t.Fatalf("re-Save() error = %v", err)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat after re-Save error = %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("config mode after re-Save = %04o, want 0600", perm)
 	}
 }
 
@@ -165,5 +225,139 @@ func TestLoadMissingFileReturnsDefault(t *testing.T) {
 
 	if !reflect.DeepEqual(got, Default()) {
 		t.Fatalf("Load() mismatch\ngot  %#v\nwant %#v", got, Default())
+	}
+}
+
+func TestLoadBackfillsEventsWhenChannelsEnabledWithoutEvents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+
+	// Mimic channel-menu-only setup: wechat enabled, events omitted from YAML.
+	configYAML := []byte(`version: 1
+agent:
+  claude_code:
+    enabled: true
+    install_scope: user
+  grok:
+    enabled: true
+    install_scope: user
+notify:
+  claude_code:
+    channels:
+      wechat:
+        enabled: true
+        webhook_url: https://push.example.com/api/notify/x
+  grok:
+    channels:
+      wechat:
+        enabled: true
+        webhook_url: https://push.example.com/api/notify/x
+      bark:
+        enabled: true
+        webhook_url: https://api.day.app/key
+behavior:
+  dedupe_seconds: 60
+  send_timeout_seconds: 5
+  locale: zh-CN
+`)
+	if err := os.WriteFile(path, configYAML, 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if !got.Notify.ClaudeCode.Channels.Wechat.Enabled {
+		t.Fatal("wechat should remain enabled")
+	}
+	if len(got.Notify.ClaudeCode.Events) == 0 {
+		t.Fatal("ClaudeCode events should be backfilled when channels are enabled")
+	}
+	if len(got.Notify.Grok.Events) == 0 {
+		t.Fatal("Grok events should be backfilled when channels are enabled")
+	}
+	// Bark must not replace wechat during load.
+	if !got.Notify.Grok.Channels.Wechat.Enabled {
+		t.Fatal("Grok wechat must not be lost when bark is also enabled")
+	}
+	if !got.Notify.Grok.Channels.Bark.Enabled {
+		t.Fatal("Grok bark should remain enabled alongside wechat")
+	}
+}
+
+func TestFocusPrecisionFromEnv(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", "app"}, // unset -> app
+		{"window", "window"},
+		{"WINDOW", "window"}, // case-insensitive
+		{"app", "app"},
+		{"garbage", "app"},
+	}
+	for _, c := range cases {
+		t.Setenv("AGENT_NOTIFY_FOCUS_PRECISION", c.in)
+		if got := FocusPrecisionFromEnv(); got != c.want {
+			t.Fatalf("FocusPrecisionFromEnv() with %q = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestEffectiveFocusDebug(t *testing.T) {
+	t.Setenv("AGENT_NOTIFY_FOCUS_DEBUG", "")
+	if (SystemChannelConfig{FocusDebug: false}).EffectiveFocusDebug() {
+		t.Fatal("default should be false")
+	}
+	if !(SystemChannelConfig{FocusDebug: true}).EffectiveFocusDebug() {
+		t.Fatal("config true should enable")
+	}
+	for _, v := range []string{"1", "true", "yes", "TRUE"} {
+		t.Setenv("AGENT_NOTIFY_FOCUS_DEBUG", v)
+		if !(SystemChannelConfig{FocusDebug: false}).EffectiveFocusDebug() {
+			t.Fatalf("env %q should force-enable", v)
+		}
+	}
+	t.Setenv("AGENT_NOTIFY_FOCUS_DEBUG", "0")
+	if (SystemChannelConfig{FocusDebug: false}).EffectiveFocusDebug() {
+		t.Fatal("env 0 should not enable")
+	}
+}
+
+func TestDefaultConfigDedupeWindowIsTenSeconds(t *testing.T) {
+	if got := Default().Behavior.DedupeSeconds; got != 10 {
+		t.Fatalf("default DedupeSeconds = %d, want 10", got)
+	}
+}
+
+func TestStarPromptedRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+
+	cfg := Default()
+	cfg.StarPrompted = true
+	if err := Save(p, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !loaded.StarPrompted {
+		t.Fatal("StarPrompted did not round-trip through Save/Load")
+	}
+}
+
+func TestStarPromptedDefaultsFalseForOldConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("version: 1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	loaded, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.StarPrompted {
+		t.Fatal("expected StarPrompted=false for config without the key")
 	}
 }
