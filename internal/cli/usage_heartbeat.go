@@ -30,12 +30,12 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 				return err
 			}
 			if !cfg.Agent.Codex.Enabled {
-				_, err := fmt.Fprintln(streams.Stdout, "已跳过：Codex 通知未启用。")
-				return err
+				_, _ = fmt.Fprintln(streams.Stdout, "已跳过：Codex 通知未启用。")
+				return nil
 			}
 			if !cfg.Notify.Codex.Channels.Feishu.Enabled {
-				_, err := fmt.Fprintln(streams.Stdout, "已跳过：Codex 飞书通知未启用。")
-				return err
+				_, _ = fmt.Fprintln(streams.Stdout, "已跳过：Codex 飞书通知未启用。")
+				return nil
 			}
 
 			statePath, err := config.StatePath()
@@ -63,8 +63,10 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat sent previous=%s", result.LastSentAt.Format(time.RFC3339)))
 			}
 
-			_, err = fmt.Fprintln(streams.Stdout, formatUsageHeartbeatResult(result))
-			return err
+			// 定时任务和 GUI 子系统可能没有有效的 stdout；状态提示写失败
+			// 不能掩盖已经成功完成的心跳检查或消息发送。
+			_, _ = fmt.Fprintln(streams.Stdout, formatUsageHeartbeatResult(result))
+			return nil
 		},
 	}
 

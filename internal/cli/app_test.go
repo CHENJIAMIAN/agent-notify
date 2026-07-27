@@ -24,6 +24,12 @@ type fakePrompter struct {
 	stdout  *bytes.Buffer
 }
 
+type unavailableWriter struct{}
+
+func (unavailableWriter) Write(_ []byte) (int, error) {
+	return 0, fmt.Errorf("stdout unavailable")
+}
+
 func (f *fakePrompter) Select(message string, _ []PromptOption, _ string) (string, error) {
 	if f.stdout != nil && message != "" {
 		f.stdout.WriteString(message + "\n")
@@ -714,6 +720,25 @@ func TestRunUsageHeartbeatDryRunReportsDueMessage(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "将发送使用率消息") {
 		t.Fatalf("stdout = %q, want due heartbeat message", stdout.String())
+	}
+}
+
+func TestRunUsageHeartbeatIgnoresUnavailableStatusOutput(t *testing.T) {
+	dir := testutil.IsolateHome(t)
+	cfg := config.Default()
+	cfg.Agent.Codex.Enabled = true
+	cfg.Notify.Codex.Channels.Feishu.Enabled = true
+	if err := config.Save(filepath.Join(dir, ".agent-notify", "config.yaml"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewStore(filepath.Join(dir, ".agent-notify", "state.json"))
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, time.Now().Add(-29*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Run(context.Background(), []string{"usage-heartbeat", "--dry-run"}, strings.NewReader(""), unavailableWriter{}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("Run() error = %v, want status output failure to be ignored", err)
 	}
 }
 
