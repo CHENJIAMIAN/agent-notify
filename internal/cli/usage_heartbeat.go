@@ -51,7 +51,7 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 				state.NewStore(statePath),
 				notify.NewDefaultFeishuSender(),
 				interval,
-			)
+			).WithActivityChecker(heartbeat.NewCodexTranscriptActivityChecker())
 			sendCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Behavior.SendTimeoutSeconds)*time.Second)
 			defer cancel()
 			result, err := service.Run(sendCtx, dryRun)
@@ -81,6 +81,10 @@ func formatUsageHeartbeatResult(result heartbeat.Result) string {
 		return "已跳过：尚无 Codex 飞书通知历史。"
 	case heartbeat.StatusRecent:
 		return fmt.Sprintf("已跳过：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+	case heartbeat.StatusQuietHours:
+		return "已跳过：当前处于使用率消息静默时段（01:00-08:00）。"
+	case heartbeat.StatusAgentActive:
+		return "已跳过：仍检测到 Codex 会话活动。"
 	case heartbeat.StatusWouldSend:
 		return fmt.Sprintf("将发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
 	case heartbeat.StatusSent:

@@ -118,7 +118,10 @@ func (s *Store) MarkSent(key string, window time.Duration, now time.Time) error 
 	st.LastSent[key] = now
 	delete(st.Reservations, key)
 	if activityKey := deliveryKeyFromDedupeKey(key); activityKey != "" {
-		st.LastActivity[activityKey] = now
+		// 独立 hook 进程可能乱序完成；只保留最新成功发送时间，避免心跳活动时钟回退。
+		if previous, found := st.LastActivity[activityKey]; !found || now.After(previous) {
+			st.LastActivity[activityKey] = now
+		}
 	}
 	return s.save(st)
 }

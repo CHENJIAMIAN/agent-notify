@@ -113,7 +113,7 @@ Agent integration config locations:
 
 ### Codex Feishu Usage Heartbeat
 
-This fork adds a `usage-heartbeat` command for Codex + Feishu. Run it from an OS scheduler (for example, once per minute). It sends a usage message only when no successful Codex Feishu notification has been sent for 30 minutes, and includes the time of the previous message.
+This fork adds a `usage-heartbeat` command for Codex + Feishu. Run it from an OS scheduler (for example, once per minute). It sends a usage message only when no successful Codex Feishu notification has been sent for 30 minutes, includes the time of the previous message, and stays silent during local time 01:00-08:00. Recent Codex transcript activity also suppresses the heartbeat while an agent is still working.
 
 ```bash
 agent-notify usage-heartbeat --dry-run

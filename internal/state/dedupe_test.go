@@ -99,6 +99,28 @@ func TestStoreLatestSentFiltersByAgentAndSender(t *testing.T) {
 	}
 }
 
+func TestStoreLatestSentDoesNotRegressForOutOfOrderDelivery(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 4, 5, 12, 0, 0, 0, time.UTC)
+	window := 24 * time.Hour
+
+	if err := store.MarkSent("codex:usage_heartbeat:heartbeat:feishu", window, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkSent("codex:run_completed:codex-session:feishu", window, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, found, err := store.LatestSent("codex", "feishu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := now.Add(5 * time.Minute)
+	if !found || !got.Equal(want) {
+		t.Fatalf("LatestSent() = (%v, %v), want (%v, true)", got, found, want)
+	}
+}
+
 func TestStoreLatestSentReadsLegacyHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	now := time.Date(2026, 4, 5, 12, 0, 0, 0, time.UTC)

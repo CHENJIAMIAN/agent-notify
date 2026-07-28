@@ -14,16 +14,20 @@ import (
 
 const (
 	DefaultInterval = 30 * time.Minute
+	quietStartHour  = 1
+	quietEndHour    = 8
 	heartbeatKey    = "codex:usage_heartbeat:usage-heartbeat:feishu"
 )
 
 type Status string
 
 const (
-	StatusNoHistory Status = "no_history"
-	StatusRecent    Status = "recent"
-	StatusWouldSend Status = "would_send"
-	StatusSent      Status = "sent"
+	StatusNoHistory   Status = "no_history"
+	StatusRecent      Status = "recent"
+	StatusQuietHours  Status = "quiet_hours"
+	StatusAgentActive Status = "agent_active"
+	StatusWouldSend   Status = "would_send"
+	StatusSent        Status = "sent"
 )
 
 type Result struct {
@@ -32,10 +36,17 @@ type Result struct {
 }
 
 type Service struct {
-	store    *state.Store
-	sender   notify.Sender
-	interval time.Duration
-	now      func() time.Time
+	store           *state.Store
+	sender          notify.Sender
+	interval        time.Duration
+	now             func() time.Time
+	activityChecker ActivityChecker
+}
+
+// WithActivityChecker 为服务附加 Codex 活动检查；检测到近期活动时不发送心跳。
+func (s *Service) WithActivityChecker(checker ActivityChecker) *Service {
+	s.activityChecker = checker
+	return s
 }
 
 func NewService(store *state.Store, sender notify.Sender, interval time.Duration) *Service {
@@ -65,6 +76,12 @@ func (s *Service) Run(ctx context.Context, dryRun bool) (Result, error) {
 	}
 	if !found {
 		return Result{Status: StatusNoHistory}, nil
+	}
+	if isQuietHours(now) {
+		return Result{Status: StatusQuietHours, LastSentAt: lastSentAt}, nil
+	}
+	if s.activityChecker != nil && s.activityChecker.HasRecentActivity(now, s.interval) {
+		return Result{Status: StatusAgentActive, LastSentAt: lastSentAt}, nil
 	}
 	if now.Before(lastSentAt) || now.Sub(lastSentAt) < s.interval {
 		return Result{Status: StatusRecent, LastSentAt: lastSentAt}, nil
@@ -103,6 +120,11 @@ func (s *Service) Run(ctx context.Context, dryRun bool) (Result, error) {
 	}
 
 	return Result{Status: StatusSent, LastSentAt: lastSentAt}, nil
+}
+
+func isQuietHours(now time.Time) bool {
+	hour := now.Local().Hour()
+	return hour >= quietStartHour && hour < quietEndHour
 }
 
 func usageMessage(lastSentAt time.Time, interval time.Duration) notify.Message {

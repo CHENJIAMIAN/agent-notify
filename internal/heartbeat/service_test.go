@@ -3,6 +3,7 @@ package heartbeat
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +67,112 @@ func TestRunSkipsRecentCodexFeishuDelivery(t *testing.T) {
 	}
 	if sender.calls != 0 {
 		t.Fatalf("sender.calls = %d, want 0", sender.calls)
+	}
+}
+
+func TestRunSkipsDuringQuietHoursWithoutSendingOrRecording(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 7, 28, 1, 0, 0, 0, time.Local)
+	lastSentAt := now.Add(-2 * time.Hour)
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, 30*time.Minute)
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Status != StatusQuietHours {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusQuietHours)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("sender.calls = %d, want 0", sender.calls)
+	}
+	got, found, err := store.LatestSent("codex", "feishu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || !got.Equal(lastSentAt) {
+		t.Fatalf("LatestSent() = (%v, %v), want (%v, true)", got, found, lastSentAt)
+	}
+}
+
+func TestRunResumesAtQuietHoursEnd(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 7, 28, 8, 0, 0, 0, time.Local)
+	lastSentAt := now.Add(-31 * time.Minute)
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, 30*time.Minute)
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Status != StatusSent {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusSent)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("sender.calls = %d, want 1", sender.calls)
+	}
+}
+
+func TestRunSkipsWhileCodexTranscriptIsActive(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.Local)
+	lastSentAt := now.Add(-31 * time.Minute)
+	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, lastSentAt); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(ActivityCheckerFunc(func(gotNow time.Time, window time.Duration) bool {
+		return gotNow.Equal(now) && window == 30*time.Minute
+	}))
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Status != StatusAgentActive {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusAgentActive)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("sender.calls = %d, want 0", sender.calls)
+	}
+}
+
+func TestHasRecentTranscriptActivity(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	oldPath := filepath.Join(root, "old.jsonl")
+	if err := os.WriteFile(oldPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := now.Add(-31 * time.Minute)
+	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if hasRecentTranscriptActivity(root, now.Add(-30*time.Minute)) {
+		t.Fatal("old transcript was treated as recent")
+	}
+
+	recentPath := filepath.Join(root, "recent.jsonl")
+	if err := os.WriteFile(recentPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recentTime := now.Add(-29 * time.Minute)
+	if err := os.Chtimes(recentPath, recentTime, recentTime); err != nil {
+		t.Fatal(err)
+	}
+	if !hasRecentTranscriptActivity(root, now.Add(-30*time.Minute)) {
+		t.Fatal("recent transcript was not detected")
 	}
 }
 
