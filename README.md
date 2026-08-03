@@ -149,3 +149,17 @@ The command records a successful heartbeat as the latest delivery, so repeated s
 ## Acknowledgments
 
 Thanks for the support and feedback from the friends at [LINUX DO](https://linux.do/).
+
+<!-- fork-disclosure: CHENJIAMIAN -->
+## Fork-specific Changes / Fork 专属改动
+
+- **Upstream / 上游**: [hellolib/agent-notify](https://github.com/hellolib/agent-notify)
+- **What changed / 具体改动**:
+  - 中文：基于 Codex + 飞书的增强：新增 Codex 事件与 JSONL 转录解析、异步通知队列，以及默认每 30 分钟的使用率心跳。
+  - 中文：心跳在 01:00-08:00 静默，并在检测到活跃 Codex 会话时跳过；同时增加通知去重和乱序时间保护。
+  - 中文：Windows hook 后台运行不再弹控制台窗口；飞书通知改为纯文本消息。
+  - English: Codex + Feishu enhancements: adds Codex event and JSONL transcript parsing, an asynchronous notification queue, and a default 30-minute usage heartbeat.
+  - English: The heartbeat is quiet from 01:00 to 08:00 and suppressed while Codex sessions are active; notification deduplication and out-of-order timestamp protection are included.
+  - English: Windows hooks run without a visible console window, and Feishu notifications use plain text.
+- **Evidence / 依据**: [$(dada52cd719ceb13442b70e85ced9c5d6ad20108.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/dada52cd719ceb13442b70e85ced9c5d6ad20108), [$(c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e), [$(238c2a146c6d4187d2746c041ec2551685a54bfe.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/238c2a146c6d4187d2746c041ec2551685a54bfe), [$(d1c19771f28bdb9cf6f8098e0873530e395b998d.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/d1c19771f28bdb9cf6f8098e0873530e395b998d)
+- **Scope / 范围**: These are fork-maintained changes and are not represented as upstream releases. / 这些改动由本 fork 维护，不应视为上游正式发布版本。
