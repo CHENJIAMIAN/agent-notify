@@ -2,6 +2,15 @@
 
 # Agent Notify
 
+<!-- codex-github-rules:bilingual-summary -->
+> **中文简介**：AI 编码代理通知工具，支持 Codex 飞书用量心跳和跨平台钩子
+
+> **English summary**: AI coding agent notifications with Codex Feishu usage heartbeat and cross-platform hooks
+
+> **Fork 说明 / Fork note**：这是上游项目的公开 fork；下方保留并延续上游文档。
+
+---
+
 <p align="center"><b>Notifies you when your agent needs you</b>
 
 [![Go Version](https://img.shields.io/badge/Go-%3E%3D1.25-blue.svg)](https://go.dev/)
