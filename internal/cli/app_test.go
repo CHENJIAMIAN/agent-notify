@@ -421,7 +421,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		prepareFeishuCLI = oldPrepare
 	}()
 
-	// Codex 只托管 Stop，避免工具调用期间产生噪音通知。
+	// Codex 托管 UserPromptSubmit 记录任务开始，并由 Stop 结束该轮；两者都不产生工具调用噪音。
 	useFakePrompter(t, &fakePrompter{
 		selects: []string{"codex"},
 		multi: [][]string{
@@ -442,12 +442,12 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 	got := string(data)
-	for _, want := range []string{`"Stop"`, "handle-codex-hook"} {
+	for _, want := range []string{`"UserPromptSubmit"`, `"Stop"`, "handle-codex-hook"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("hooks.json = %q, want substring %q", got, want)
 		}
 	}
-	for _, unwanted := range []string{`"SessionStart"`, `"PermissionRequest"`, `"UserPromptSubmit"`, `"PreToolUse"`, `"PostToolUse"`, `"PostToolUseFailure"`} {
+	for _, unwanted := range []string{`"SessionStart"`, `"PermissionRequest"`, `"PreToolUse"`, `"PostToolUse"`, `"PostToolUseFailure"`} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("hooks.json = %q, should not contain %q", got, unwanted)
 		}
@@ -456,7 +456,7 @@ func TestRunInitInstallsCodexHookConfig(t *testing.T) {
 		t.Fatalf("stdout = %q, want hooks.json path", stdout.String())
 	}
 
-	// Verify Codex notify config has both channels enabled with the Stop event.
+	// 验证 Codex 通知配置仍只对完成事件发消息。
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)

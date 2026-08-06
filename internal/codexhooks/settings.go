@@ -14,6 +14,7 @@ const hookCommandMarker = "handle-codex-hook"
 
 // managedEvents 是本插件托管的 Codex 事件列表。
 var managedEvents = []string{
+	"UserPromptSubmit",
 	"Stop",
 }
 

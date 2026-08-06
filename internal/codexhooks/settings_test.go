@@ -9,7 +9,7 @@ import (
 	"github.com/hellolib/agent-notify/internal/common"
 )
 
-func TestBuildHookSettings_RegistersStopOnly(t *testing.T) {
+func TestBuildHookSettings_RegistersTurnStartAndStop(t *testing.T) {
 	got := BuildHookSettings("/tmp/agent-notify")
 
 	hooks, ok := got["hooks"].(map[string]any)
@@ -17,7 +17,7 @@ func TestBuildHookSettings_RegistersStopOnly(t *testing.T) {
 		t.Fatalf("hooks type = %T, want map[string]any", got["hooks"])
 	}
 
-	for _, event := range []string{"Stop"} {
+	for _, event := range []string{"UserPromptSubmit", "Stop"} {
 		items, ok := hooks[event].([]map[string]any)
 		if !ok || len(items) != 1 {
 			t.Fatalf("%s entries missing or invalid: %v", event, hooks[event])
@@ -33,8 +33,8 @@ func TestBuildHookSettings_RegistersStopOnly(t *testing.T) {
 			t.Fatalf("%s type = %v, want command", event, entryHooks[0]["type"])
 		}
 	}
-	if len(hooks) != 1 {
-		t.Fatalf("hook event count = %d, want 1", len(hooks))
+	if len(hooks) != 2 {
+		t.Fatalf("hook event count = %d, want 2", len(hooks))
 	}
 }
 

@@ -148,6 +148,148 @@ func TestRunSkipsWhileCodexTranscriptIsActive(t *testing.T) {
 	}
 }
 
+func TestRunSendsTaskProgressAfterTenMinutesWithoutPriorDelivery(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 6, 12, 10, 0, 0, time.Local)
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", now.Add(-TaskProgressInterval)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, DefaultInterval)
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Status != StatusTaskSent || result.ActiveTurnCount != 1 {
+		t.Fatalf("Run() result = %#v, want one sent task progress", result)
+	}
+	if sender.calls != 1 || sender.msg.Event != "task_progress" {
+		t.Fatalf("sender = calls:%d msg:%#v", sender.calls, sender.msg)
+	}
+	if !strings.Contains(sender.msg.Body, "session-a") || !strings.Contains(sender.msg.Body, "10 分钟") {
+		t.Fatalf("task progress body = %q", sender.msg.Body)
+	}
+}
+
+func TestRunSendsTaskProgressDuringQuietHours(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 7, 1, 10, 0, 0, time.Local)
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", now.Add(-TaskProgressInterval)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, DefaultInterval)
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.Status != StatusTaskSent || sender.calls != 1 {
+		t.Fatalf("Run() result=%#v calls=%d, want one task progress update", result, sender.calls)
+	}
+}
+
+func TestRunTaskProgressRepeatsEveryTenMinutes(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	startedAt := time.Date(2026, 8, 6, 12, 0, 0, 0, time.Local)
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", startedAt); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, DefaultInterval)
+
+	now := startedAt.Add(9*time.Minute + 59*time.Second)
+	service.now = func() time.Time { return now }
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskActive || sender.calls != 0 {
+		t.Fatalf("before interval result=%#v calls=%d", result, sender.calls)
+	}
+
+	now = startedAt.Add(TaskProgressInterval)
+	result, err = service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskSent || sender.calls != 1 {
+		t.Fatalf("first progress result=%#v calls=%d", result, sender.calls)
+	}
+
+	now = now.Add(9*time.Minute + 59*time.Second)
+	result, err = service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskActive || sender.calls != 1 {
+		t.Fatalf("within repeat interval result=%#v calls=%d", result, sender.calls)
+	}
+
+	now = now.Add(time.Second)
+	result, err = service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskSent || sender.calls != 2 {
+		t.Fatalf("second progress result=%#v calls=%d", result, sender.calls)
+	}
+}
+
+func TestRunAggregatesDueTaskProgressAndSuppressesUsageHeartbeat(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 6, 12, 20, 0, 0, time.Local)
+	if err := store.MarkSent("codex:run_completed:old:feishu", DefaultInterval, now.Add(-DefaultInterval-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", now.Add(-TaskProgressInterval)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartActiveTurn("codex", "session-b", "turn-b", now.Add(-2*TaskProgressInterval)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, DefaultInterval)
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskSent || result.ActiveTurnCount != 2 || sender.calls != 1 {
+		t.Fatalf("Run() result=%#v calls=%d", result, sender.calls)
+	}
+	if !strings.Contains(sender.msg.Title, "2 个任务") || !strings.Contains(sender.msg.Body, "session-a") || !strings.Contains(sender.msg.Body, "session-b") {
+		t.Fatalf("aggregated task message = %#v", sender.msg)
+	}
+}
+
+func TestRunRetriesTaskProgressAfterSendFailure(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 6, 12, 10, 0, 0, time.Local)
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", now.Add(-TaskProgressInterval)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{err: errors.New("network unavailable")}
+	service := NewService(store, sender, DefaultInterval)
+	service.now = func() time.Time { return now }
+
+	if _, err := service.Run(context.Background(), false); err == nil {
+		t.Fatal("Run() error = nil, want send error")
+	}
+	sender.err = nil
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusTaskSent || sender.calls != 2 {
+		t.Fatalf("retry result=%#v calls=%d", result, sender.calls)
+	}
+}
+
 func TestHasRecentTranscriptActivity(t *testing.T) {
 	root := t.TempDir()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)

@@ -12,9 +12,9 @@ function rewriteAssetPaths(md) {
     .replace(/(\]\()(assist\/)/g, `$1${RAW_BASE}$2`)
     // HTML src="assist/..." / href="assist/..."
     .replace(/((?:src|href)=")(assist\/)/g, `$1${RAW_BASE}$2`)
-    // the sibling Chinese README link (markdown + HTML)
-    .replace(/(\]\()(README\.zh-CN\.md)/g, `$1${BLOB_BASE}$2`)
-    .replace(/((?:src|href)=")(README\.zh-CN\.md)/g, `$1${BLOB_BASE}$2`);
+    // the sibling English README link (markdown + HTML)
+    .replace(/(\]\()(README\.en\.md)/g, `$1${BLOB_BASE}$2`)
+    .replace(/((?:src|href)=")(README\.en\.md)/g, `$1${BLOB_BASE}$2`);
 }
 
 function syncReadme(srcPath, destPath) {

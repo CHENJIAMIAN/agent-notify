@@ -11,164 +11,162 @@
 
 ---
 
-<p align="center"><b>Notifies you when your agent needs you</b>
+<p align="center"><b>在 Agent 需要你时通知你</b>
 
 [![Go Version](https://img.shields.io/badge/Go-%3E%3D1.25-blue.svg)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Release](https://img.shields.io/github/v/release/CHENJIAMIAN/agent-notify.svg)](https://github.com/CHENJIAMIAN/agent-notify/releases)
 
-<p align="center"><b>English</b> | <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><b>简体中文</b> | <a href="README.en.md">English</a></p>
 
 </div>
 
-## Overview
+## 项目简介
 
-Agent Notify hooks into the lifecycle events of AI coding agents (Claude Code, Codex, ZCode, Grok, etc.) and pushes them to your phone and desktop. Get notified the moment your agent needs permission, is waiting for input, finishes a task, or fails — so you never have to babysit a running agent.
-
-Supported delivery channels: **OS-native system notifications**, **Feishu/Lark**, **WeChat Work (企业微信)**, **DingTalk (钉钉)**, **Bark (iOS)**, and **ntfy**.
+一个面向 AI Agent 的通知配置工具。支持将 Claude Code、Codex、ZCode (Z.ai)、Grok 等 Agent 的事件通知推送到飞书、企业微信、钉钉、Bark、ntfy 和系统通知。
 
 <p align="center">
-  <img src="assist/demo.gif" alt="Agent Notify demo" width="700">
+  <img src="assist/demo.gif" alt="Agent Notify 演示" width="700">
 </p>
 
-## Quick Start
+## 快速开始
 
 ```bash
 npx agent-notify
 ```
 
 
+## 功能特性
+### 支持的通知渠道
+|   通知渠道   | 说明 | 绑定方式   |
+|:--------|------|--------|
+| 🖥️ 系统通知 | 支持 macOS、Linux、Windows 系统通知 | 原生支持   |
+| <img src="assist/logo/feishu.png" width="24" align="absmiddle"> 飞书   | 支持一键扫码绑定、支持飞书机器人消息推送 | 二维码扫描  |
+| <img src="assist/logo/qiyeweixin.png" width="24" align="absmiddle"> 企业微信  | 支持通过企业微信群机器人 Webhook 推送通知消息 | Webhook |
+| <img src="assist/logo/dingding.png" width="24" align="absmiddle"> 钉钉  | 支持通过钉钉群机器人 Webhook 推送通知消息 | Webhook |
+| <img src="assist/logo/bark.png" width="24" align="absmiddle"> Bark  | 支持通过 Bark Webhook URL 推送到 iOS 设备 | Webhook |
+| <img src="assist/logo/ntfy.png" width="24" align="absmiddle"> ntfy  | 通过 ntfy.sh 或自托管 ntfy 服务推送 | Topic |
+| <img src="assist/logo/slack.png" width="24" align="absmiddle"> Slack | 通过 Slack Incoming Webhook 推送 | Webhook |
+| <img src="assist/logo/discord.png" width="24" align="absmiddle"> Discord | 通过 Discord 频道 Webhook 推送 | 🚧 Webhook |
+| <img src="assist/logo/telegram.png" width="24" align="absmiddle"> Telegram | 通过 Telegram Bot API 推送 | 🚧 Bot token |
 
-## Features
+### 支持的事件
 
-### Supported Channels
-
-| Channel | Description | Setup   |
-|:--------|------|---------|
-| 🖥️ System Notification | Native notifications on macOS, Linux, and Windows | Default |
-| <img src="assist/logo/feishu.png" width="24" align="absmiddle"> Feishu / Lark | One-click QR-code binding; push via Feishu bot messages | QR scan |
-| <img src="assist/logo/qiyeweixin.png" width="24" align="absmiddle"> WeChat Work | Push notifications via a WeChat Work group bot webhook | Webhook |
-| <img src="assist/logo/dingding.png" width="24" align="absmiddle"> DingTalk | Push notifications via a DingTalk group bot webhook | Webhook |
-| <img src="assist/logo/bark.png" width="24" align="absmiddle"> Bark | Push to iOS devices via a Bark webhook URL | Webhook |
-| <img src="assist/logo/ntfy.png" width="24" align="absmiddle"> ntfy | Push via ntfy.sh or self-hosted ntfy server | Topic |
-| <img src="assist/logo/slack.png" width="24" align="absmiddle"> Slack | Push via Slack Incoming Webhook | Webhook |
-| <img src="assist/logo/discord.png" width="24" align="absmiddle"> Discord | Push via Discord channel webhook | 🚧 Webhook |
-| <img src="assist/logo/telegram.png" width="24" align="absmiddle"> Telegram | Push via Telegram Bot API | 🚧 Bot token |
-
-### Supported Events
-
-| Event | Description | Claude Code | Codex | ZCode | Grok |
+| 事件 | 说明 | Claude Code | Codex | ZCode | Grok |
 |------|------|:---:|:---:|:---:|:----:|
-| `permission_required` | Agent needs authorization (e.g. to run a command) | ✅ | — | ✅ |  ✅  |
-| `input_required` | Agent is waiting for user input | ✅ | — | — |  ✅  |
-| `run_completed` | Task finished | ✅ | ✅ | ✅ |  ✅  |
-| `run_failed` | Task failed | ✅ | — | ✅ |  ✅  |
+| `permission_required` | Agent 需要授权（如执行命令） | ✅ | — | ✅ |  ✅  |
+| `input_required` | Agent 等待用户输入 | ✅ | — | — |  ✅  |
+| `run_completed` | 任务执行完成 | ✅ | ✅ | ✅ |  ✅  |
+| `run_failed` | 任务执行失败 | ✅ | — | ✅ |  ✅  |
 
-Notes:
+说明：
 
-- Claude Code subscribes via hooks in `~/.claude/settings.json`: `PermissionRequest`, `Notification`, `Stop`, `PostToolUseFailure`, and `SessionStart`.
-- This fork subscribes Codex via `~/.codex/hooks.json` to `Stop` only, mapped to `run_completed`. It intentionally avoids intermediate tool and permission notifications.
-- ZCode subscribes via `~/.zcode/cli/config.json`: `SessionStart`, `PermissionRequest`, `PostToolUseFailure`, and `Stop`, mapped to `permission_required`, `run_failed`, and `run_completed`. ZCode has no `Notification` event (so no `input_required`), and its hook schema is strict — an unknown event name will cause the whole hooks config to be silently dropped.
-- Grok subscribes via `~/.grok/hooks/agent-notify.json`: `SessionStart`, `Notification`, `Stop`, `StopFailure`, and `PostToolUseFailure`. There is no dedicated `PermissionRequest` event; `Notification`s with permission/approval semantics map to `permission_required` (marked *), others map to `input_required`. `StopFailure` / `PostToolUseFailure` map to `run_failed`.
-- **`SessionStart` does not produce a notification.** It is subscribed on every agent solely to capture the terminal window at session start, which powers Linux window-level [Click-to-Focus](#click-to-focus). On macOS/Windows the SessionStart hook is a no-op.
+- Claude Code 通过 `~/.claude/settings.json` 的 hooks 订阅：`PermissionRequest`、`Notification`、`Stop`、`PostToolUseFailure`、`SessionStart`。
+- 此 fork 中 Codex 通过 `~/.codex/hooks.json` 同时订阅 `UserPromptSubmit` 与 `Stop`。`UserPromptSubmit` 只记录本轮开始，供长任务进度提醒使用；`Stop` 映射为 `run_completed`。它刻意避免工具执行中途和授权阶段的噪音通知。
+- ZCode 通过 `~/.zcode/cli/config.json` 订阅 `SessionStart`、`PermissionRequest`、`PostToolUseFailure`、`Stop`，映射到 `permission_required`、`run_failed`、`run_completed`。ZCode 没有 `Notification` 事件（因此不支持 `input_required`），且其 hook 配置格式较为严格——无法识别的事件名称会导致整个 hooks 配置被静默丢弃。
+- Grok 通过 `~/.grok/hooks/agent-notify.json` 订阅 `SessionStart`、`Notification`、`Stop`、`StopFailure`、`PostToolUseFailure`。Grok 没有独立的 `PermissionRequest` 事件，带 permission/approval 语义的 `Notification` 会映射为 `permission_required`（表中 *）；其它通知映射为 `input_required`。`StopFailure` / `PostToolUseFailure` 映射为 `run_failed`。
+- **`SessionStart` 不产生任何通知。** 它在所有 agent 上被订阅，仅用于在会话启动时捕获终端窗口，为 Linux 的窗口级点击聚焦提供支持（见下方「点击聚焦」一节）；在 macOS/Windows 上该 hook 为空操作。
 
-### Supported Platforms
+### 支持的平台
 
-| Platform | Architecture | Status |
+| 平台 | 架构 | 状态 |
 |:---:|:---:|:---:|
 | macOS | amd64 / arm64 | ✅ |
 | Linux | amd64 / arm64 | ✅ |
 | Windows | amd64 / arm64 | ✅ |
 
-### Click-to-Focus
+### 点击聚焦（Click-to-Focus）
 
-System notifications are clickable — clicking one brings you back to the terminal / window where the agent is running. Behavior differs by platform:
+系统通知可点击——点击后会跳回运行 agent 的终端 / 窗口。各平台行为不同：
 
-- **macOS** — App-level by default (activates the agent's terminal/IDE app). For window-level focus (return to the exact window even when several are open), set `AGENT_NOTIFY_FOCUS_PRECISION=window` in your login shell environment (e.g. `~/.zshrc`); this uses a bundled helper and requires Accessibility permission. Unset stays app-level.
-- **Linux (X11)** — Window-level. The exact terminal window is captured at session start (via the `SessionStart` hook) and re-focused on click, so it distinguishes sibling windows of single-process terminals (deepin-terminal, GNOME Terminal, etc.). Native Wayland windows can't be targeted.
-- **Windows** — Returns to the terminal window via a bundled helper.
+- **macOS** — 默认应用级（激活 agent 所在的终端/IDE 应用）。若要窗口级（多窗口时也精确跳回那一个），在登录 shell 环境（如 `~/.zshrc`）里设置 `AGENT_NOTIFY_FOCUS_PRECISION=window`；这会用到内置 helper 并需要「辅助功能」权限。不设置则保持应用级。
+- **Linux（X11）** — 窗口级。在会话启动时（通过 `SessionStart` hook）捕获精确的终端窗口，点击时跳回，因此能区分单进程多窗口终端（deepin-terminal、GNOME Terminal 等）的兄弟窗口。原生 Wayland 窗口无法定位。
+- **Windows** — 通过内置 helper 跳回终端窗口。
 
-> **`AGENT_NOTIFY_FOCUS_PRECISION`** accepts `window` (window-level) or `app` (app-level — the default). Values are case-insensitive and whitespace-trimmed; anything unset or unrecognized falls back to `app`. This variable **only affects macOS** — Linux is always window-level, and Windows uses its own helper.
+> **`AGENT_NOTIFY_FOCUS_PRECISION`** 接受 `window`（窗口级）或 `app`（应用级，默认值）。取值不区分大小写、会去除首尾空白；未设置或无法识别的值都回退为 `app`。该变量**仅对 macOS 生效**——Linux 始终是窗口级，Windows 用自己的 helper。
 
-Click-to-focus is enabled by default for the System channel; the target app/window is detected automatically from the hook's environment and process tree.
+系统渠道默认开启点击聚焦；目标应用/窗口会从 hook 的环境变量与进程树自动识别。
 
+## 安装说明
 
+```bash
+npx agent-notify
+```
 
-
-## Configuration
-
-On first run, the launcher downloads the platform-specific binary matching the current npm package version from GitHub Releases and installs it to:
+首次运行会从 GitHub Releases 下载当前 npm 包版本对应平台的二进制文件，并安装到：
 
 - macOS / Linux: `~/.agent-notify/agent-notify`
 - Windows: `~/.agent-notify/agent-notify.exe`
 
-On every subsequent run it checks the local binary version: it downloads if missing, updates if outdated, and otherwise runs directly. The launcher never persistently modifies `PATH` — it always executes via an absolute path.
+之后每次运行都会检查本地二进制版本：不存在则自动下载，版本落后则自动更新，否则直接运行。launcher 不会持久修改 PATH，始终用绝对路径执行。
 
-> **Note**: Codex integrates through the official hooks system in `~/.codex/hooks.json` and subscribes to `Stop`. After first install, run `/hooks` inside Codex to complete the trust review.
+> **注意**: Codex 通过 `~/.codex/hooks.json` 接入官方 hooks 系统，目前订阅 `UserPromptSubmit` 和 `Stop` 事件。首次安装后请在 codex 内运行 `/hooks` 完成 trust 审核。
 >
-> **Grok**: Writes `~/.grok/hooks/agent-notify.json`. Global hooks are always trusted; project hooks (`.grok/hooks/`) require `/hooks-trust` or `--trust`. After install, run `/hooks` (or `Ctrl+L`) inside Grok to confirm they loaded.
+> **Grok**: 写入 `~/.grok/hooks/agent-notify.json`。全局 hooks 始终可信；项目级 hooks（`.grok/hooks/`）需在仓库内运行 `/hooks-trust` 或使用 `--trust`。安装后可在 Grok 中运行 `/hooks`（或 `Ctrl+L`）确认已加载。
 
 
-> You don't need to edit config files by hand — this section is for reference only.
+## 配置说明
 
-Agent Notify's own config lives at `~/.agent-notify/config.yaml`. **New installs start with all agents and channels disabled** — run `npx agent-notify` (setup wizard) once to enable the agents and channels you want. This avoids showing unconfigured agents as ready in view/doctor after a partial setup. Existing config files are left unchanged.
+> agent-notify 不需要手动处理配置文件，该章节仅是为了说明配置相关信息。
 
-Agent integration config locations:
+agent-notify 自身配置位于 `~/.agent-notify/config.yaml`。**新安装默认关闭所有 Agent 与通知渠道**——需运行一次 `npx agent-notify`（配置向导）启用你需要的 Agent 与渠道。这样可避免只配置了一个 Agent 后，在「查看配置 / 诊断」里把未配置的 Agent 显示为已就绪。已有配置文件不受影响。
 
-- Claude Code: `~/.claude/settings.json` (writes hooks → command `agent-notify handle-claude-hook`)
-- Codex: `~/.codex/hooks.json` (writes hooks → command `agent-notify handle-codex-hook`; run `/hooks` inside Codex to complete trust)
-- ZCode: `~/.zcode/cli/config.json` (writes `hooks.events.<Event>` + `hooks.enabled` → command `agent-notify handle-zcode-hook`; restart ZCode for the config to take effect)
-- Grok: `~/.grok/hooks/agent-notify.json` (writes hooks → command `agent-notify handle-grok-hook`; project scope uses `.grok/hooks/agent-notify.json`)
+Agent 集成配置位置：
 
-### Codex Feishu Usage Heartbeat
+- Claude Code: `~/.claude/settings.json`（写入 hooks → 命令 `agent-notify handle-claude-hook`）
+- Codex: `~/.codex/hooks.json`（写入 hooks → 命令 `agent-notify handle-codex-hook`，需在 codex 内运行 `/hooks` 完成 trust）
+- ZCode: `~/.zcode/cli/config.json`（写入 `hooks.events.<Event>` + `hooks.enabled` → 命令 `agent-notify handle-zcode-hook`；重启 ZCode 使配置生效）
+- Grok: `~/.grok/hooks/agent-notify.json`（写入 hooks → 命令 `agent-notify handle-grok-hook`；项目 scope 为 `.grok/hooks/agent-notify.json`）
 
-This fork adds a `usage-heartbeat` command for Codex + Feishu. Run it from an OS scheduler (for example, once per minute). It sends a usage message only when no successful Codex Feishu notification has been sent for 30 minutes, includes the time of the previous message, and stays silent during local time 01:00-08:00. Recent Codex transcript activity also suppresses the heartbeat while an agent is still working.
+### Codex 飞书使用率心跳
+
+此 fork 新增 `usage-heartbeat` 命令，用于 Codex + 飞书场景。将它交给操作系统定时任务执行（例如每分钟一次）：当 Codex 轮次仍在运行时，它会每隔 10 分钟发送一次进度提醒，直到收到 `Stop`；没有活动轮次时，只有在最近 30 分钟没有成功发送 Codex 飞书消息时，才会发出一条使用率消息，并注明上一条消息的发送时间。本地时间 01:00-08:00 的静默时段只作用于使用率消息。
 
 ```bash
 agent-notify usage-heartbeat --dry-run
 ```
 
-The command records a successful heartbeat as the latest delivery, so repeated scheduler checks do not create extra messages. It requires both Codex notifications and the Feishu channel to be enabled.
+成功发出的使用率消息会被记录为最新发送时间，因此高频检查不会造成重复推送。该命令要求已启用 Codex 通知和飞书渠道。
 
-### WeChat Work Bot Binding Tip
+### 企业微信机器人绑定小技巧
 
-1. **Create a single-person notification group**: start a group chat in WeChat Work (pull in a few colleagues). After it's created, **do not post anything**, then remove the others — the group becomes your personal notification channel.
-2. **Add a bot**: "Group Settings" → "Message Push" → "Add" → "Custom Message Push", name it and save.
-3. **Get the webhook URL**: copy the generated URL, which looks like `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx`.
-4. **Bind it**: run `npx agent-notify`, enable the WeChat Work channel in the setup wizard, and paste the webhook URL.
-> Older WeChat Work versions: "Group Settings" → "Group Bots" → "Add Bot" → "New Bot", name it and save.
+1. **创建单人通知群**：在企业微信中发起群聊（随便拉几个同事），创建成功后**不要在群里发言**，直接将其他人移出，此时该群将变成你的单人通知群；
+2. **添加机器人**：「群设置」->「消息推送」->「添加」-> 「自定义消息推送」，命名并保存；
+3. **获取 Webhook 地址**：复制生成的地址，格式类似 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx`；
+4. **绑定配置**：运行 `npx agent-notify`，在配置向导中选择启用企业微信渠道，粘贴 Webhook URL 即可；
+> 旧版企业微信添加机器人步骤：「群设置」->「群机器人」->「添加机器人」-> 「新建机器人」，命名并保存
 
+## 工作流程
 
 <p align="center">
-  <img src="assist/workflow.png" alt="Workflow diagram" />
+  <img src="assist/workflow.png" alt="工作流程图" />
 </p>
 
-## Screenshots
+## 效果图
 
 | | |
 |:---:|:---:|
-| <img src="assist/launch-setting.png" alt="Setup" width="75%"> | <img src="assist/feishu-bind.png" alt="Feishu binding" width="75%"> |
-| **Setup** | **Feishu Binding** |
-| <img src="assist/feishu-notify-phone.png" alt="Feishu notification" width="55%"> | <img src="assist/wecom-notify.jpg" alt="WeChat Work notification" width="55%"> |
-| **Feishu Notification** | **WeChat Work Notification** |
-| <img src="assist/system-notify.png" alt="System notification" width="55%"> | |
-| **System Notification** | |
+| <img src="assist/launch-setting.png" alt="软件配置" width="75%"> | <img src="assist/feishu-bind.png" alt="飞书绑定" width="75%"> |
+| **软件配置** | **飞书绑定** |
+| <img src="assist/feishu-notify-phone.png" alt="飞书通知" width="55%"> | <img src="assist/wecom-notify.jpg" alt="企业微信通知" width="55%"> |
+| **飞书通知** | **企业微信通知** |
+| <img src="assist/system-notify.png" alt="系统通知" width="55%"> | |
+| **系统通知** | |
 
+## 致谢
 
-## Acknowledgments
-
-Thanks for the support and feedback from the friends at [LINUX DO](https://linux.do/).
+感谢 [LINUX DO](https://linux.do/) 社区朋友们的支持与反馈。
 
 <!-- fork-disclosure: CHENJIAMIAN -->
-## Fork-specific Changes / Fork 专属改动
+## Fork 专属改动 / Fork-specific Changes
 
 - **Upstream / 上游**: [hellolib/agent-notify](https://github.com/hellolib/agent-notify)
 - **What changed / 具体改动**:
   - 中文：基于 Codex + 飞书的增强：新增 Codex 事件与 JSONL 转录解析、异步通知队列，以及默认每 30 分钟的使用率心跳。
-  - 中文：心跳在 01:00-08:00 静默，并在检测到活跃 Codex 会话时跳过；同时增加通知去重和乱序时间保护。
+  - 中文：活动 Codex 轮次会每 10 分钟推送一次进度，直到 `Stop`；01:00-08:00 静默时段只抑制空闲使用率消息；同时增加通知去重和乱序时间保护。
   - 中文：Windows hook 后台运行不再弹控制台窗口；飞书通知改为纯文本消息。
   - English: Codex + Feishu enhancements: adds Codex event and JSONL transcript parsing, an asynchronous notification queue, and a default 30-minute usage heartbeat.
-  - English: The heartbeat is quiet from 01:00 to 08:00 and suppressed while Codex sessions are active; notification deduplication and out-of-order timestamp protection are included.
+  - English: Active Codex turns receive progress updates every 10 minutes until `Stop`; 01:00-08:00 quiet hours suppress idle usage messages only; notification deduplication and out-of-order timestamp protection are included.
   - English: Windows hooks run without a visible console window, and Feishu notifications use plain text.
-- **Evidence / 依据**: [$(dada52cd719ceb13442b70e85ced9c5d6ad20108.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/dada52cd719ceb13442b70e85ced9c5d6ad20108), [$(c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e), [$(238c2a146c6d4187d2746c041ec2551685a54bfe.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/238c2a146c6d4187d2746c041ec2551685a54bfe), [$(d1c19771f28bdb9cf6f8098e0873530e395b998d.Substring(0, 7))](https://github.com/CHENJIAMIAN/agent-notify/commit/d1c19771f28bdb9cf6f8098e0873530e395b998d)
+- **Evidence / 依据**: [`c3c9bdd`](https://github.com/CHENJIAMIAN/agent-notify/commit/c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e), [`238c2a1`](https://github.com/CHENJIAMIAN/agent-notify/commit/238c2a146c6d4187d2746c041ec2551685a54bfe), [`d1c1977`](https://github.com/CHENJIAMIAN/agent-notify/commit/d1c19771f28bdb9cf6f8098e0873530e395b998d)
 - **Scope / 范围**: These are fork-maintained changes and are not represented as upstream releases. / 这些改动由本 fork 维护，不应视为上游正式发布版本。

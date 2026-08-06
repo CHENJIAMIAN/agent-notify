@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -93,6 +94,9 @@ func (s *FeishuSender) buildText(msg Message) string {
 	}
 
 	content := fmt.Sprintf("%s %s\n\n", emoji, msg.Title)
+	if finalReply := codexCompletionPreview(msg); finalReply != "" {
+		content += fmt.Sprintf("最终回复（前置）：\n%s\n\n", finalReply)
+	}
 	content += fmt.Sprintf("事件类型：%s\n", eventName)
 	content += fmt.Sprintf("时间：%s\n\n", timestamp)
 	content += fmt.Sprintf("消息内容：\n%s\n", msg.Body)
@@ -101,6 +105,19 @@ func (s *FeishuSender) buildText(msg Message) string {
 	}
 	content += fmt.Sprintf("\n%s", footerText)
 	return content
+}
+
+func codexCompletionPreview(msg Message) string {
+	if msg.Agent != "codex" || msg.Event != "run_completed" {
+		return ""
+	}
+
+	const finalReplyPrefix = "最终回复:\n"
+	idx := strings.LastIndex(msg.Body, finalReplyPrefix)
+	if idx < 0 {
+		return ""
+	}
+	return strings.TrimSpace(msg.Body[idx+len(finalReplyPrefix):])
 }
 
 func newSDKFeishuMessenger(appID, appSecret string) (feishuMessenger, error) {

@@ -5,9 +5,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hellolib/agent-notify/internal/config"
 	"github.com/hellolib/agent-notify/internal/notify"
+	"github.com/hellolib/agent-notify/internal/state"
 )
 
 func TestHandleBuildsRunCompletedBodyFromTranscriptInOrder(t *testing.T) {
@@ -37,6 +39,9 @@ func TestHandleBuildsRunCompletedBodyFromTranscriptInOrder(t *testing.T) {
 	})
 
 	cfg := config.Default()
+	if err := state.NewStore(statePath).StartActiveTurn("codex", "s1", "turn-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	stopPayload := `{"hook_event_name":"Stop","session_id":"s1","turn_id":"turn-1","transcript_path":"` + strings.ReplaceAll(transcriptPath, `\`, `\\`) + `","cwd":"/tmp","last_assistant_message":"已经改完并生效"}`
 	if err := Handle(context.Background(), cfg, statePath, logPath, strings.NewReader(stopPayload)); err != nil {
 		t.Fatalf("Handle(stop) error = %v", err)
@@ -64,5 +69,36 @@ func TestHandleBuildsRunCompletedBodyFromTranscriptInOrder(t *testing.T) {
 		strings.Index(body, "准备修改配置") < strings.Index(body, "*** Begin Patch") &&
 		strings.Index(body, "*** Begin Patch") < strings.Index(body, "已经改完并生效")) {
 		t.Fatalf("final body order mismatch: %q", body)
+	}
+	turns, err := state.NewStore(statePath).ActiveTurns("codex", time.Now())
+	if err != nil || len(turns) != 0 {
+		t.Fatalf("completed turn should be cleared: turns=%#v err=%v", turns, err)
+	}
+}
+
+func TestHandleTracksUserPromptWithoutSendingNotification(t *testing.T) {
+	dir := t.TempDir()
+	statePath := dir + "\\state.json"
+	logPath := dir + "\\agent-notify.log"
+	oldEnqueue := enqueueAndTrigger
+	called := false
+	enqueueAndTrigger = func(context.Context, config.Config, string, string, notify.Message) error {
+		called = true
+		return nil
+	}
+	t.Cleanup(func() {
+		enqueueAndTrigger = oldEnqueue
+	})
+
+	promptPayload := `{"hook_event_name":"UserPromptSubmit","session_id":"s1","turn_id":"turn-1","cwd":"/tmp","prompt":"不要写进通知"}`
+	if err := Handle(context.Background(), config.Default(), statePath, logPath, strings.NewReader(promptPayload)); err != nil {
+		t.Fatalf("Handle(UserPromptSubmit) error = %v", err)
+	}
+	if called {
+		t.Fatal("UserPromptSubmit should only track the task and not dispatch a notification")
+	}
+	turns, err := state.NewStore(statePath).ActiveTurns("codex", time.Now())
+	if err != nil || len(turns) != 1 || turns[0].SessionID != "s1" {
+		t.Fatalf("tracked turns = %#v err=%v", turns, err)
 	}
 }

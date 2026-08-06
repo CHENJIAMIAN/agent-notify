@@ -142,3 +142,48 @@ func TestStoreLatestSentReadsLegacyHistory(t *testing.T) {
 		t.Fatalf("LatestSent() = (%v, %v, %v), want (%v, true, nil)", got, found, err, now)
 	}
 }
+
+func TestStoreTracksAndFinishesActiveTurns(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	startedAt := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	if err := store.StartActiveTurn("codex", "session-a", "turn-a", startedAt); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := store.ActiveTurns("codex", startedAt.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 || turns[0].SessionID != "session-a" || !turns[0].StartedAt.Equal(startedAt) {
+		t.Fatalf("active turns = %#v", turns)
+	}
+
+	if err := store.FinishActiveTurn("codex", "session-a", "different-turn"); err != nil {
+		t.Fatal(err)
+	}
+	turns, err = store.ActiveTurns("codex", startedAt.Add(time.Minute))
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("mismatched finish should keep turn: turns=%#v err=%v", turns, err)
+	}
+	if err := store.FinishActiveTurn("codex", "session-a", "turn-a"); err != nil {
+		t.Fatal(err)
+	}
+	turns, err = store.ActiveTurns("codex", startedAt.Add(time.Minute))
+	if err != nil || len(turns) != 0 {
+		t.Fatalf("finished turns = %#v err=%v", turns, err)
+	}
+}
+
+func TestStorePrunesStaleActiveTurns(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	if err := store.StartActiveTurn("codex", "stale", "", now.Add(-activeTurnMaxAge-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := store.ActiveTurns("codex", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 0 {
+		t.Fatalf("stale active turns = %#v, want none", turns)
+	}
+}

@@ -197,7 +197,7 @@ func TestCodexIntegration_Install(t *testing.T) {
 		}
 	})
 
-	t.Run("subscribes only to Codex Stop hook", func(t *testing.T) {
+	t.Run("subscribes to Codex turn start and stop hooks", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		settingsPath := filepath.Join(tmpDir, "hooks.json")
 
@@ -208,10 +208,10 @@ func TestCodexIntegration_Install(t *testing.T) {
 		data, _ := os.ReadFile(settingsPath)
 		content := string(data)
 
-		if !containsAll(content, `"Stop"`) {
-			t.Errorf("hooks.json should register Stop for Codex, got:\n%s", content)
+		if !containsAll(content, `"UserPromptSubmit"`, `"Stop"`) {
+			t.Errorf("hooks.json should register UserPromptSubmit and Stop for Codex, got:\n%s", content)
 		}
-		for _, unsupported := range []string{`"SessionStart"`, `"UserPromptSubmit"`, `"PermissionRequest"`, `"PostToolUse"`, `"PostToolUseFailure"`, `"Notification"`} {
+		for _, unsupported := range []string{`"SessionStart"`, `"PermissionRequest"`, `"PostToolUse"`, `"PostToolUseFailure"`, `"Notification"`} {
 			if containsAll(content, unsupported) {
 				t.Errorf("hooks.json should not register %s for Codex, got:\n%s", unsupported, content)
 			}

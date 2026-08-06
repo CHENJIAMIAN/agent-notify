@@ -18,7 +18,7 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "usage-heartbeat",
-		Short: "Send a Codex Feishu usage heartbeat after a quiet period",
+		Short: "Send Codex Feishu updates for long-running or idle sessions",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgPath, err := config.DefaultPath()
@@ -62,6 +62,9 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 			if result.Status == heartbeat.StatusSent {
 				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat sent previous=%s", result.LastSentAt.Format(time.RFC3339)))
 			}
+			if result.Status == heartbeat.StatusTaskSent {
+				_ = state.AppendLog(logPath, fmt.Sprintf("task progress heartbeat sent active_turns=%d", result.ActiveTurnCount))
+			}
 
 			// 定时任务和 GUI 子系统可能没有有效的 stdout；状态提示写失败
 			// 不能掩盖已经成功完成的心跳检查或消息发送。
@@ -85,6 +88,12 @@ func formatUsageHeartbeatResult(result heartbeat.Result) string {
 		return "已跳过：当前处于使用率消息静默时段（01:00-08:00）。"
 	case heartbeat.StatusAgentActive:
 		return "已跳过：仍检测到 Codex 会话活动。"
+	case heartbeat.StatusTaskActive:
+		return fmt.Sprintf("已跳过：有 %d 个 Codex 任务仍在运行，尚未到 10 分钟进度报告时间。", result.ActiveTurnCount)
+	case heartbeat.StatusTaskWouldSend:
+		return fmt.Sprintf("将发送长任务进度：%d 个 Codex 任务仍在运行。", result.ActiveTurnCount)
+	case heartbeat.StatusTaskSent:
+		return fmt.Sprintf("已发送长任务进度：%d 个 Codex 任务仍在运行。", result.ActiveTurnCount)
 	case heartbeat.StatusWouldSend:
 		return fmt.Sprintf("将发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
 	case heartbeat.StatusSent:

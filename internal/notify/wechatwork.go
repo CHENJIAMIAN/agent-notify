@@ -107,6 +107,8 @@ func eventEmoji(event string) string {
 		return "✅"
 	case "run_failed":
 		return "❌"
+	case "task_progress":
+		return "⏳"
 	default:
 		return "🔔"
 	}

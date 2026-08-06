@@ -23,6 +23,7 @@ type payload struct {
 	ToolInput            json.RawMessage `json:"tool_input"`
 	StopHookActive       json.RawMessage `json:"stop_hook_active"`
 	LastAssistantMessage string          `json:"last_assistant_message"`
+	Prompt               string          `json:"prompt"`
 	Message              string          `json:"message"`
 }
 
@@ -45,19 +46,15 @@ func ParseMessage(data []byte) (notify.Message, error) {
 			Body:           notify.DefaultBody("session_start"),
 		}, nil
 	case "UserPromptSubmit":
-		body := strings.TrimSpace(p.Message)
-		if body == "" {
-			body = "用户提交了新的提示词"
-		}
 		return notify.Message{
 			Agent:          "codex",
-			Event:          "input_required",
+			Event:          "turn_started",
 			SessionID:      p.SessionID,
 			TurnID:         p.TurnID,
 			Workspace:      p.CWD,
 			TranscriptPath: p.TranscriptPath,
-			Title:          notify.FormatTitle("codex", "input_required"),
-			Body:           body,
+			Title:          notify.FormatTitle("codex", "turn_started"),
+			Body:           notify.DefaultBody("turn_started"),
 		}, nil
 	case "PreToolUse", "PostToolUse":
 		body := fmt.Sprintf("工具: %s", fallbackToolName(p.ToolName))

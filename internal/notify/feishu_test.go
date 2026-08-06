@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -145,5 +146,30 @@ func TestBuildTextOmitsWorkspaceForCodexNotification(t *testing.T) {
 	content := sender.buildText(Message{Event: "run_completed", Title: "运行完成", Body: "done", Workspace: "/tmp/project", Agent: "codex"})
 	if contains(content, "/tmp/project") {
 		t.Fatalf("text should omit workspace for Codex notification, got %q", content)
+	}
+}
+
+func TestBuildTextPrefixesCodexCompletedFinalReply(t *testing.T) {
+	sender := &FeishuSender{}
+	finalReply := "已经改完并生效"
+	content := sender.buildText(Message{
+		Agent: "codex",
+		Event: "run_completed",
+		Title: "Codex 运行完成",
+		Body:  "AI消息:\n先检查配置\n\n工具调用: apply_patch\n\n最终回复:\n" + finalReply,
+	})
+
+	preview := "最终回复（前置）：\n" + finalReply
+	previewIndex := strings.Index(content, preview)
+	eventIndex := strings.Index(content, "事件类型：")
+	fullReplyIndex := strings.LastIndex(content, "最终回复:\n"+finalReply)
+	if previewIndex < 0 || eventIndex < 0 || fullReplyIndex < 0 {
+		t.Fatalf("text = %q, want both prefixed and full final reply", content)
+	}
+	if !(previewIndex < eventIndex && eventIndex < fullReplyIndex) {
+		t.Fatalf("final reply order mismatch: %q", content)
+	}
+	if strings.Count(content, finalReply) != 2 {
+		t.Fatalf("final reply count = %d, want 2 in %q", strings.Count(content, finalReply), content)
 	}
 }

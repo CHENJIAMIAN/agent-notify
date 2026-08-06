@@ -26,9 +26,10 @@ type Store struct {
 }
 
 type fileState struct {
-	LastSent     map[string]time.Time `json:"last_sent"`
-	Reservations map[string]time.Time `json:"reservations,omitempty"`
-	LastActivity map[string]time.Time `json:"last_activity,omitempty"`
+	LastSent     map[string]time.Time  `json:"last_sent"`
+	Reservations map[string]time.Time  `json:"reservations,omitempty"`
+	LastActivity map[string]time.Time  `json:"last_activity,omitempty"`
+	ActiveTurns  map[string]ActiveTurn `json:"active_turns,omitempty"`
 }
 
 func NewStore(path string) *Store {
@@ -209,6 +210,7 @@ func newFileState() fileState {
 		LastSent:     map[string]time.Time{},
 		Reservations: map[string]time.Time{},
 		LastActivity: map[string]time.Time{},
+		ActiveTurns:  map[string]ActiveTurn{},
 	}
 }
 
@@ -221,6 +223,9 @@ func ensureStateMaps(st *fileState) {
 	}
 	if st.LastActivity == nil {
 		st.LastActivity = map[string]time.Time{}
+	}
+	if st.ActiveTurns == nil {
+		st.ActiveTurns = map[string]ActiveTurn{}
 	}
 }
 

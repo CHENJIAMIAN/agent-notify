@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ActivityChecker 判断 Codex 是否仍有近期会话活动。
+// ActivityChecker 判断 Codex 是否仍有近期会话活动，用于抑制空闲使用率消息。
 type ActivityChecker interface {
 	HasRecentActivity(now time.Time, window time.Duration) bool
 }

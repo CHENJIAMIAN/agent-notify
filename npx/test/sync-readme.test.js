@@ -16,9 +16,9 @@ test('rewrites HTML src/href assist paths', () => {
   assert.ok(out.includes(`href="${RAW}assist/x.png"`));
 });
 
-test('rewrites the zh-CN readme link to absolute blob URL', () => {
-  const out = rewriteAssetPaths('<a href="README.zh-CN.md">简体中文</a>');
-  assert.ok(out.includes('https://github.com/CHENJIAMIAN/agent-notify/blob/main/README.zh-CN.md'));
+test('rewrites the English readme link to an absolute blob URL', () => {
+  const out = rewriteAssetPaths('<a href="README.en.md">English</a>');
+  assert.ok(out.includes('https://github.com/CHENJIAMIAN/agent-notify/blob/main/README.en.md'));
 });
 
 test('leaves absolute URLs untouched', () => {

@@ -79,17 +79,17 @@ func TestParseStopFallsBackToDefaultBody(t *testing.T) {
 }
 
 func TestParseUserPromptSubmit(t *testing.T) {
-	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/tmp","message":"请继续处理"}`)
+	raw := []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/tmp","prompt":"请继续处理"}`)
 
 	msg, err := ParseMessage(raw)
 	if err != nil {
 		t.Fatalf("ParseMessage() error = %v", err)
 	}
-	if msg.Event != "input_required" {
-		t.Fatalf("Event = %q, want input_required", msg.Event)
+	if msg.Event != "turn_started" {
+		t.Fatalf("Event = %q, want turn_started", msg.Event)
 	}
-	if !strings.Contains(msg.Body, "请继续处理") {
-		t.Fatalf("Body = %q, want submitted prompt", msg.Body)
+	if strings.Contains(msg.Body, "请继续处理") {
+		t.Fatalf("Body = %q, should not contain submitted prompt", msg.Body)
 	}
 }
 
