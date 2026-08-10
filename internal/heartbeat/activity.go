@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ActivityChecker 判断 Codex 是否仍有近期会话活动，用于抑制空闲使用率消息。
+// ActivityChecker 判断 Codex 会话文件是否存在近期活动，用于抑制空闲使用率消息。
 type ActivityChecker interface {
 	HasRecentActivity(now time.Time, window time.Duration) bool
 }
@@ -21,7 +21,8 @@ func (f ActivityCheckerFunc) HasRecentActivity(now time.Time, window time.Durati
 }
 
 // NewCodexTranscriptActivityChecker 通过 Codex 会话转录的最近修改时间判断活动状态。
-// 转录目录不可读取时按无活动处理，避免诊断能力影响心跳本身。
+// 只有能读取到至少一个 JSONL 且所有文件均早于窗口时才判定为空闲；不可读取、目录
+// 不存在或没有会话文件都按有活动处理，避免无法验证时误发使用率消息。
 func NewCodexTranscriptActivityChecker() ActivityChecker {
 	return ActivityCheckerFunc(hasRecentCodexTranscriptActivity)
 }
@@ -29,24 +30,35 @@ func NewCodexTranscriptActivityChecker() ActivityChecker {
 func hasRecentCodexTranscriptActivity(now time.Time, window time.Duration) bool {
 	home, err := os.UserHomeDir()
 	if err != nil || window <= 0 {
-		return false
+		return true
 	}
 	root := filepath.Join(home, ".codex", "sessions")
 	return hasRecentTranscriptActivity(root, now.Add(-window))
 }
 
 func hasRecentTranscriptActivity(root string, cutoff time.Time) bool {
-	found := false
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry == nil || entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".jsonl") {
+	foundSession := false
+	unknown := false
+	recent := false
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry == nil {
+			unknown = true
+			return fs.SkipAll
+		}
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".jsonl") {
 			return nil
 		}
+		foundSession = true
 		info, err := entry.Info()
-		if err != nil || info.ModTime().Before(cutoff) {
+		if err != nil {
+			unknown = true
+			return fs.SkipAll
+		}
+		if info.ModTime().Before(cutoff) {
 			return nil
 		}
-		found = true
+		recent = true
 		return fs.SkipAll
 	})
-	return found
+	return err != nil || unknown || !foundSession || recent
 }

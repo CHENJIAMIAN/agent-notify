@@ -712,6 +712,17 @@ func TestRunUsageHeartbeatDryRunReportsDueMessage(t *testing.T) {
 	if err := store.MarkSent("codex:run_completed:session:feishu", 30*time.Minute, time.Now().Add(-31*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	transcriptPath := filepath.Join(dir, ".codex", "sessions", "old.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcriptPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcriptPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-31 * time.Minute)
+	if err := os.Chtimes(transcriptPath, old, old); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout bytes.Buffer
 	err := Run(context.Background(), []string{"usage-heartbeat", "--dry-run"}, strings.NewReader(""), &stdout, &bytes.Buffer{})

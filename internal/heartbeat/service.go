@@ -23,15 +23,16 @@ const (
 type Status string
 
 const (
-	StatusNoHistory     Status = "no_history"
-	StatusRecent        Status = "recent"
-	StatusQuietHours    Status = "quiet_hours"
-	StatusAgentActive   Status = "agent_active"
-	StatusTaskActive    Status = "task_active"
-	StatusTaskWouldSend Status = "task_would_send"
-	StatusTaskSent      Status = "task_sent"
-	StatusWouldSend     Status = "would_send"
-	StatusSent          Status = "sent"
+	StatusNoHistory       Status = "no_history"
+	StatusRecent          Status = "recent"
+	StatusQuietHours      Status = "quiet_hours"
+	StatusAgentActive     Status = "agent_active"
+	StatusActivityUnknown Status = "activity_unknown"
+	StatusTaskActive      Status = "task_active"
+	StatusTaskWouldSend   Status = "task_would_send"
+	StatusTaskSent        Status = "task_sent"
+	StatusWouldSend       Status = "would_send"
+	StatusSent            Status = "sent"
 )
 
 type Result struct {
@@ -89,17 +90,18 @@ func (s *Service) Run(ctx context.Context, dryRun bool) (Result, error) {
 }
 
 func (s *Service) runUsageHeartbeat(ctx context.Context, now time.Time, dryRun bool) (Result, error) {
-	lastSentAt, found, err := s.store.LatestSent("codex", "feishu")
+	if s.activityChecker == nil {
+		return Result{Status: StatusActivityUnknown}, nil
+	}
+	if s.activityChecker.HasRecentActivity(now, s.interval) {
+		return Result{Status: StatusAgentActive}, nil
+	}
+
+	lastSentAt, found, err := s.store.LatestSentForKey(heartbeatKey)
 	if err != nil {
 		return Result{}, err
 	}
-	if !found {
-		return Result{Status: StatusNoHistory}, nil
-	}
-	if s.activityChecker != nil && s.activityChecker.HasRecentActivity(now, s.interval) {
-		return Result{Status: StatusAgentActive, LastSentAt: lastSentAt}, nil
-	}
-	if now.Before(lastSentAt) || now.Sub(lastSentAt) < s.interval {
+	if found && (now.Before(lastSentAt) || now.Sub(lastSentAt) < s.interval) {
 		return Result{Status: StatusRecent, LastSentAt: lastSentAt}, nil
 	}
 	if dryRun {
@@ -114,14 +116,22 @@ func (s *Service) runUsageHeartbeat(ctx context.Context, now time.Time, dryRun b
 		return Result{Status: StatusRecent, LastSentAt: lastSentAt}, nil
 	}
 
-	// Re-read after the reservation so a normal Codex notification that won the
-	// race suppresses this heartbeat before it is sent.
-	lastSentAt, found, err = s.store.LatestSent("codex", "feishu")
+	// Re-check the authoritative signal after reserving. A session file that
+	// changed during this short race means the 30-minute quiet condition no
+	// longer holds, so the heartbeat must not be sent.
+	if s.activityChecker.HasRecentActivity(now, s.interval) {
+		_ = s.store.ClearReservation(heartbeatKey)
+		return Result{Status: StatusAgentActive}, nil
+	}
+
+	// Re-read the heartbeat's own cooldown after reserving. Normal Codex
+	// notifications deliberately do not affect the idle-file criterion.
+	lastSentAt, found, err = s.store.LatestSentForKey(heartbeatKey)
 	if err != nil {
 		_ = s.store.ClearReservation(heartbeatKey)
 		return Result{}, err
 	}
-	if !found || now.Before(lastSentAt) || now.Sub(lastSentAt) < s.interval {
+	if found && (now.Before(lastSentAt) || now.Sub(lastSentAt) < s.interval) {
 		_ = s.store.ClearReservation(heartbeatKey)
 		return Result{Status: StatusRecent, LastSentAt: lastSentAt}, nil
 	}
@@ -230,15 +240,19 @@ func isQuietHours(now time.Time) bool {
 
 func usageMessage(lastSentAt time.Time, interval time.Duration) notify.Message {
 	minutes := int(interval.Round(time.Minute).Minutes())
+	previous := "尚未发送"
+	if !lastSentAt.IsZero() {
+		previous = lastSentAt.Local().Format("2006-01-02 15:04:05")
+	}
 	return notify.Message{
 		Agent:     "codex",
 		Event:     "usage_heartbeat",
 		SessionID: "usage-heartbeat",
 		Title:     "Codex 使用率消息",
 		Body: fmt.Sprintf(
-			"过去 %d 分钟没有新的 Codex 飞书通知。\n上一次发送时间：%s\n\n这是使用率消息。",
+			"过去 %d 分钟没有 Codex 会话文件更新。\n上一次使用率消息发送时间：%s\n\n这是使用率消息。",
 			minutes,
-			lastSentAt.Local().Format("2006-01-02 15:04:05"),
+			previous,
 		),
 	}
 }

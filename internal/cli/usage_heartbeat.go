@@ -60,7 +60,7 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 				return err
 			}
 			if result.Status == heartbeat.StatusSent {
-				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat sent previous=%s", result.LastSentAt.Format(time.RFC3339)))
+				_ = state.AppendLog(logPath, fmt.Sprintf("usage heartbeat sent previous_heartbeat=%s", result.LastSentAt.Format(time.RFC3339)))
 			}
 			if result.Status == heartbeat.StatusTaskSent {
 				_ = state.AppendLog(logPath, fmt.Sprintf("task progress heartbeat sent active_turns=%d", result.ActiveTurnCount))
@@ -79,15 +79,21 @@ func newUsageHeartbeatCmd(ctx context.Context, streams Streams) *cobra.Command {
 }
 
 func formatUsageHeartbeatResult(result heartbeat.Result) string {
+	lastSentAt := "尚未发送"
+	if !result.LastSentAt.IsZero() {
+		lastSentAt = result.LastSentAt.Local().Format("2006-01-02 15:04:05")
+	}
 	switch result.Status {
 	case heartbeat.StatusNoHistory:
-		return "已跳过：尚无 Codex 飞书通知历史。"
+		return "已跳过：尚无 Codex 会话文件历史。"
 	case heartbeat.StatusRecent:
-		return fmt.Sprintf("已跳过：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+		return fmt.Sprintf("已跳过：上一次使用率消息时间为 %s。", lastSentAt)
 	case heartbeat.StatusQuietHours:
 		return "已跳过：当前处于使用率消息静默时段（01:00-08:00）。"
 	case heartbeat.StatusAgentActive:
-		return "已跳过：仍检测到 Codex 会话活动。"
+		return "已跳过：最近 30 分钟内检测到 Codex 会话文件更新，或无法确认会话文件状态。"
+	case heartbeat.StatusActivityUnknown:
+		return "已跳过：无法确认 Codex 会话文件在最近 30 分钟内是否更新。"
 	case heartbeat.StatusTaskActive:
 		return fmt.Sprintf("已跳过：有 %d 个 Codex 任务仍在运行，尚未到 10 分钟进度报告时间。", result.ActiveTurnCount)
 	case heartbeat.StatusTaskWouldSend:
@@ -95,9 +101,9 @@ func formatUsageHeartbeatResult(result heartbeat.Result) string {
 	case heartbeat.StatusTaskSent:
 		return fmt.Sprintf("已发送长任务进度：%d 个 Codex 任务仍在运行。", result.ActiveTurnCount)
 	case heartbeat.StatusWouldSend:
-		return fmt.Sprintf("将发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+		return fmt.Sprintf("将发送使用率消息：上一次使用率消息时间为 %s。", lastSentAt)
 	case heartbeat.StatusSent:
-		return fmt.Sprintf("已发送使用率消息：上一次 Codex 飞书通知时间为 %s。", result.LastSentAt.Local().Format("2006-01-02 15:04:05"))
+		return fmt.Sprintf("已发送使用率消息：上一次使用率消息时间为 %s。", lastSentAt)
 	default:
 		return "已跳过：无法确定 Codex 飞书通知状态。"
 	}

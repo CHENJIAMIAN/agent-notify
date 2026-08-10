@@ -27,27 +27,28 @@ func (s *fakeSender) Send(_ context.Context, msg notify.Message) error {
 	return s.err
 }
 
-func TestRunSkipsWithoutCodexFeishuHistory(t *testing.T) {
+func quietActivityChecker() ActivityChecker {
+	return ActivityCheckerFunc(func(time.Time, time.Duration) bool { return false })
+}
+
+func TestRunSendsWhenSessionFilesAreQuietWithoutPriorHeartbeat(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
-	if err := store.MarkSent("claude_code:run_completed:session:feishu", 30*time.Minute, time.Now().Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 
 	result, err := service.Run(context.Background(), false)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if result.Status != StatusNoHistory {
-		t.Fatalf("Run() status = %q, want %q", result.Status, StatusNoHistory)
+	if result.Status != StatusSent {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusSent)
 	}
-	if sender.calls != 0 {
-		t.Fatalf("sender.calls = %d, want 0", sender.calls)
+	if sender.calls != 1 || !strings.Contains(sender.msg.Body, "尚未发送") {
+		t.Fatalf("sender = calls:%d msg:%#v", sender.calls, sender.msg)
 	}
 }
 
-func TestRunSkipsRecentCodexFeishuDelivery(t *testing.T) {
+func TestRunIgnoresRecentCodexFeishuDeliveryWhenSessionFilesAreQuiet(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
 	lastSentAt := now.Add(-29 * time.Minute)
@@ -55,18 +56,18 @@ func TestRunSkipsRecentCodexFeishuDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	result, err := service.Run(context.Background(), false)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if result.Status != StatusRecent {
-		t.Fatalf("Run() status = %q, want %q", result.Status, StatusRecent)
+	if result.Status != StatusSent {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusSent)
 	}
-	if sender.calls != 0 {
-		t.Fatalf("sender.calls = %d, want 0", sender.calls)
+	if sender.calls != 1 {
+		t.Fatalf("sender.calls = %d, want 1", sender.calls)
 	}
 }
 
@@ -78,7 +79,7 @@ func TestRunSkipsDuringQuietHoursWithoutSendingOrRecording(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	result, err := service.Run(context.Background(), false)
@@ -108,7 +109,7 @@ func TestRunResumesAtQuietHoursEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	result, err := service.Run(context.Background(), false)
@@ -318,6 +319,16 @@ func TestHasRecentTranscriptActivity(t *testing.T) {
 	}
 }
 
+func TestHasRecentTranscriptActivityFailsClosedWithoutSessionFiles(t *testing.T) {
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	if !hasRecentTranscriptActivity(filepath.Join(t.TempDir(), "missing"), now.Add(-30*time.Minute)) {
+		t.Fatal("missing session root was treated as quiet")
+	}
+	if !hasRecentTranscriptActivity(t.TempDir(), now.Add(-30*time.Minute)) {
+		t.Fatal("empty session root was treated as quiet")
+	}
+}
+
 func TestRunSendsAfterThirtyMinutesAndRecordsHeartbeat(t *testing.T) {
 	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
 	now := time.Date(2026, 7, 27, 12, 0, 0, 0, time.Local)
@@ -326,7 +337,7 @@ func TestRunSendsAfterThirtyMinutesAndRecordsHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	result, err := service.Run(context.Background(), false)
@@ -342,16 +353,16 @@ func TestRunSendsAfterThirtyMinutesAndRecordsHeartbeat(t *testing.T) {
 	if sender.msg.Event != "usage_heartbeat" {
 		t.Fatalf("message event = %q, want usage_heartbeat", sender.msg.Event)
 	}
-	if !strings.Contains(sender.msg.Body, "上一次发送时间：2026-07-27 11:30:00") {
-		t.Fatalf("message body = %q, want previous send time", sender.msg.Body)
+	if !strings.Contains(sender.msg.Body, "过去 30 分钟没有 Codex 会话文件更新") {
+		t.Fatalf("message body = %q, want quiet session-file summary", sender.msg.Body)
 	}
 
-	got, found, err := store.LatestSent("codex", "feishu")
+	got, found, err := store.LatestSentForKey(heartbeatKey)
 	if err != nil {
-		t.Fatalf("LatestSent() error = %v", err)
+		t.Fatalf("LatestSentForKey() error = %v", err)
 	}
 	if !found || !got.Equal(now) {
-		t.Fatalf("LatestSent() = (%v, %v), want (%v, true)", got, found, now)
+		t.Fatalf("LatestSentForKey() = (%v, %v), want (%v, true)", got, found, now)
 	}
 }
 
@@ -363,7 +374,7 @@ func TestRunDryRunDoesNotSendOrRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	result, err := service.Run(context.Background(), true)
@@ -393,7 +404,7 @@ func TestRunClearsReservationAfterSendFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender := &fakeSender{err: errors.New("network unavailable")}
-	service := NewService(store, sender, 30*time.Minute)
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
 	service.now = func() time.Time { return now }
 
 	if _, err := service.Run(context.Background(), false); err == nil {
@@ -407,5 +418,35 @@ func TestRunClearsReservationAfterSendFailure(t *testing.T) {
 	}
 	if result.Status != StatusSent || sender.calls != 2 {
 		t.Fatalf("second Run() = (%q, calls=%d), want (sent, 2)", result.Status, sender.calls)
+	}
+}
+
+func TestRunSkipsWhenUsageHeartbeatWasSentRecently(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 10, 14, 0, 0, 0, time.Local)
+	if err := store.MarkSent(heartbeatKey, 30*time.Minute, now.Add(-29*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeSender{}
+	service := NewService(store, sender, 30*time.Minute).WithActivityChecker(quietActivityChecker())
+	service.now = func() time.Time { return now }
+
+	result, err := service.Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusRecent || sender.calls != 0 {
+		t.Fatalf("Run() result=%#v calls=%d, want recent/no send", result, sender.calls)
+	}
+}
+
+func TestRunRequiresActivityCheckerForUsageHeartbeat(t *testing.T) {
+	store := state.NewStore(filepath.Join(t.TempDir(), "state.json"))
+	result, err := NewService(store, &fakeSender{}, 30*time.Minute).Run(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusActivityUnknown {
+		t.Fatalf("Run() status = %q, want %q", result.Status, StatusActivityUnknown)
 	}
 }

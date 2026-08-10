@@ -143,6 +143,23 @@ func TestStoreLatestSentReadsLegacyHistory(t *testing.T) {
 	}
 }
 
+func TestStoreLatestSentForKeyDoesNotUseOtherDeliveries(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Date(2026, 8, 10, 14, 0, 0, 0, time.UTC)
+	heartbeatKey := "codex:usage_heartbeat:usage-heartbeat:feishu"
+	if err := store.MarkSent("codex:run_completed:session:feishu", time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkSent(heartbeatKey, time.Hour, now.Add(-30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, found, err := store.LatestSentForKey(heartbeatKey)
+	if err != nil || !found || !got.Equal(now.Add(-30*time.Minute)) {
+		t.Fatalf("LatestSentForKey() = (%v, %v, %v), want (%v, true, nil)", got, found, err, now.Add(-30*time.Minute))
+	}
+}
+
 func TestStoreTracksAndFinishesActiveTurns(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
 	startedAt := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)

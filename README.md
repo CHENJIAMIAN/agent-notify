@@ -120,13 +120,13 @@ Agent 集成配置位置：
 
 ### Codex 飞书使用率心跳
 
-此 fork 新增 `usage-heartbeat` 命令，用于 Codex + 飞书场景。将它交给操作系统定时任务执行（例如每分钟一次）：当 Codex 轮次仍在运行时，它会每隔 10 分钟发送一次进度提醒，直到收到 `Stop`；没有活动轮次时，只有在最近 30 分钟没有成功发送 Codex 飞书消息时，才会发出一条使用率消息，并注明上一条消息的发送时间。本地时间 01:00-08:00 的静默时段只作用于使用率消息。
+此 fork 新增 `usage-heartbeat` 命令，用于 Codex + 飞书场景。将它交给操作系统定时任务执行（例如每分钟一次）：当 Codex 轮次仍在运行时，它会每隔 10 分钟发送一次进度提醒，直到收到 `Stop`；没有活动轮次时，只有在能读取到至少一个 `~/.codex/sessions` 下的 JSONL 会话文件，且所有文件的最后修改时间均早于 30 分钟窗口时，才会发出一条使用率消息。目录不可读、没有会话文件或有任一文件近期更新时都会跳过。普通飞书通知不参与该判定；上一条使用率消息只用于 30 分钟发送节流。本地时间 01:00-08:00 的静默时段只作用于使用率消息。
 
 ```bash
 agent-notify usage-heartbeat --dry-run
 ```
 
-成功发出的使用率消息会被记录为最新发送时间，因此高频检查不会造成重复推送。该命令要求已启用 Codex 通知和飞书渠道。
+成功发出的使用率消息会记录自身的发送时间，因此高频检查不会造成重复推送。该命令要求已启用 Codex 通知和飞书渠道。
 
 ### 企业微信机器人绑定小技巧
 
@@ -163,10 +163,10 @@ agent-notify usage-heartbeat --dry-run
 - **Upstream / 上游**: [hellolib/agent-notify](https://github.com/hellolib/agent-notify)
 - **What changed / 具体改动**:
   - 中文：基于 Codex + 飞书的增强：新增 Codex 事件与 JSONL 转录解析、异步通知队列，以及默认每 30 分钟的使用率心跳。
-  - 中文：活动 Codex 轮次会每 10 分钟推送一次进度，直到 `Stop`；01:00-08:00 静默时段只抑制空闲使用率消息；同时增加通知去重和乱序时间保护。
+  - 中文：活动 Codex 轮次会每 10 分钟推送一次进度，直到 `Stop`；空闲使用率消息仅在所有 Codex 会话 JSONL 文件 30 分钟内均未更新时发送，01:00-08:00 静默时段只抑制该消息；同时增加通知去重和乱序时间保护。
   - 中文：Windows hook 后台运行不再弹控制台窗口；飞书通知改为纯文本消息。
   - English: Codex + Feishu enhancements: adds Codex event and JSONL transcript parsing, an asynchronous notification queue, and a default 30-minute usage heartbeat.
-  - English: Active Codex turns receive progress updates every 10 minutes until `Stop`; 01:00-08:00 quiet hours suppress idle usage messages only; notification deduplication and out-of-order timestamp protection are included.
+  - English: Active Codex turns receive progress updates every 10 minutes until `Stop`; idle usage messages are sent only after every Codex session JSONL file has been unchanged for 30 minutes, and 01:00-08:00 quiet hours suppress only those messages; notification deduplication and out-of-order timestamp protection are included.
   - English: Windows hooks run without a visible console window, and Feishu notifications use plain text.
 - **Evidence / 依据**: [`c3c9bdd`](https://github.com/CHENJIAMIAN/agent-notify/commit/c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e), [`238c2a1`](https://github.com/CHENJIAMIAN/agent-notify/commit/238c2a146c6d4187d2746c041ec2551685a54bfe), [`d1c1977`](https://github.com/CHENJIAMIAN/agent-notify/commit/d1c19771f28bdb9cf6f8098e0873530e395b998d)
 - **Scope / 范围**: These are fork-maintained changes and are not represented as upstream releases. / 这些改动由本 fork 维护，不应视为上游正式发布版本。

@@ -178,6 +178,24 @@ func (s *Store) LatestSent(agent, sender string) (time.Time, bool, error) {
 	return latest, found, nil
 }
 
+// LatestSentForKey returns the latest successful delivery for one exact
+// dedupe key. It is used for per-message cooldowns that must not be affected
+// by deliveries for other Codex events.
+func (s *Store) LatestSentForKey(key string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	lock := common.AcquireFileLock(s.lockPath(), lockTimeout)
+	defer lock.Release()
+
+	st, err := s.load()
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	sentAt, found := st.LastSent[key]
+	return sentAt, found, nil
+}
+
 func (s *Store) load() (fileState, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {

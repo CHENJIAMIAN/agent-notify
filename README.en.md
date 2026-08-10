@@ -122,13 +122,13 @@ Agent integration config locations:
 
 ### Codex Feishu Usage Heartbeat
 
-This fork adds a `usage-heartbeat` command for Codex + Feishu. Run it from an OS scheduler (for example, once per minute). For an active Codex turn, it sends a progress update every 10 minutes until the `Stop` hook arrives. When no turn is active, it instead sends a usage message only when no successful Codex Feishu notification has been sent for 30 minutes, includes the time of the previous message, and stays silent during local time 01:00-08:00. Quiet hours apply only to usage messages.
+This fork adds a `usage-heartbeat` command for Codex + Feishu. Run it from an OS scheduler (for example, once per minute). For an active Codex turn, it sends a progress update every 10 minutes until the `Stop` hook arrives. When no turn is active, it sends a usage message only when at least one JSONL session file under `~/.codex/sessions` is readable and every such file has a last-modified time outside the 30-minute window. An unreadable directory, no session files, or any recently modified file suppresses the message. Ordinary Feishu notifications do not affect this decision; the previous usage heartbeat is used only as a 30-minute delivery cooldown. Quiet hours apply only to usage messages.
 
 ```bash
 agent-notify usage-heartbeat --dry-run
 ```
 
-The command records a successful heartbeat as the latest delivery, so repeated scheduler checks do not create extra messages. It requires both Codex notifications and the Feishu channel to be enabled.
+The command records each successful heartbeat for its own cooldown, so repeated scheduler checks do not create extra messages. It requires both Codex notifications and the Feishu channel to be enabled.
 
 ### WeChat Work Bot Binding Tip
 
@@ -165,10 +165,10 @@ Thanks for the support and feedback from the friends at [LINUX DO](https://linux
 - **Upstream / 上游**: [hellolib/agent-notify](https://github.com/hellolib/agent-notify)
 - **What changed / 具体改动**:
   - 中文：基于 Codex + 飞书的增强：新增 Codex 事件与 JSONL 转录解析、异步通知队列，以及默认每 30 分钟的使用率心跳。
-  - 中文：活动 Codex 轮次会每 10 分钟推送一次进度，直到 `Stop`；01:00-08:00 静默时段只抑制空闲使用率消息；同时增加通知去重和乱序时间保护。
+  - 中文：活动 Codex 轮次会每 10 分钟推送一次进度，直到 `Stop`；空闲使用率消息仅在所有 Codex 会话 JSONL 文件 30 分钟内均未更新时发送，01:00-08:00 静默时段只抑制该消息；同时增加通知去重和乱序时间保护。
   - 中文：Windows hook 后台运行不再弹控制台窗口；飞书通知改为纯文本消息。
   - English: Codex + Feishu enhancements: adds Codex event and JSONL transcript parsing, an asynchronous notification queue, and a default 30-minute usage heartbeat.
-  - English: Active Codex turns receive progress updates every 10 minutes until `Stop`; 01:00-08:00 quiet hours suppress idle usage messages only; notification deduplication and out-of-order timestamp protection are included.
+  - English: Active Codex turns receive progress updates every 10 minutes until `Stop`; idle usage messages are sent only after every Codex session JSONL file has been unchanged for 30 minutes, and 01:00-08:00 quiet hours suppress only those messages; notification deduplication and out-of-order timestamp protection are included.
   - English: Windows hooks run without a visible console window, and Feishu notifications use plain text.
 - **Evidence / 依据**: [`c3c9bdd`](https://github.com/CHENJIAMIAN/agent-notify/commit/c3c9bdd9da4a3bc569c847a82c9f4b93d885d45e), [`238c2a1`](https://github.com/CHENJIAMIAN/agent-notify/commit/238c2a146c6d4187d2746c041ec2551685a54bfe), [`d1c1977`](https://github.com/CHENJIAMIAN/agent-notify/commit/d1c19771f28bdb9cf6f8098e0873530e395b998d)
 - **Scope / 范围**: These are fork-maintained changes and are not represented as upstream releases. / 这些改动由本 fork 维护，不应视为上游正式发布版本。
